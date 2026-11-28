@@ -49,6 +49,39 @@ describe('authentication', () => {
     expect(dup.status).toBe(409);
   });
 
+  it('gives clear validation messages and stores only a bcrypt hash', async () => {
+    const a = request(app());
+    const weak = await a.post('/api/auth/register').send({ name: 'X', email: 'weak@example.com', password: 'abcdefgh' });
+    expect(weak.status).toBe(400);
+    expect(weak.body.message).toBe('Password must contain a number');
+    const ok = await a.post('/api/auth/register').send({ name: 'Hash Check', email: 'Hash.Check@Example.com', password: 'Passw0rd!' });
+    expect(ok.status).toBe(201);
+    const stored = await User.findOne({ email: 'hash.check@example.com' }).select('+passwordHash').lean();
+    expect(stored!.passwordHash).toMatch(/^\$2[aby]\$12\$/);
+    expect(stored!.passwordHash).not.toContain('Passw0rd!');
+  });
+
+  it('returns 409 (not a generic error) when the same email signs up twice at once', async () => {
+    const body = { name: 'Race', email: `race-${crypto.randomUUID()}@example.com`, password: 'Passw0rd!' };
+    const [r1, r2] = await Promise.all([request(app()).post('/api/auth/register').send(body), request(app()).post('/api/auth/register').send(body)]);
+    expect([r1.status, r2.status].sort()).toEqual([201, 409]);
+    expect([r1, r2].find((r) => r.status === 409)!.body.message).toMatch(/already exists/);
+  });
+
+  it('reports the database state in /health and answers 503 while it is down', async () => {
+    const health = await request(app()).get('/api/health').expect(200);
+    expect(health.body.db).toBe('connected');
+    const state = vi.spyOn(mongoose.connection, 'readyState', 'get').mockReturnValue(0 as never);
+    try {
+      const down = await request(app()).post('/api/auth/register').send({ name: 'X', email: 'down@example.com', password: 'Passw0rd!' });
+      expect(down.status).toBe(503);
+      expect(down.body.message).toMatch(/database is not reachable/i);
+      await request(app()).get('/api/health').expect(503);
+    } finally {
+      state.mockRestore();
+    }
+  });
+
   it('blocks protected routes without a session', async () => {
     await request(app()).get('/api/preferences').expect(401);
     await request(app()).get('/api/matches').expect(401);

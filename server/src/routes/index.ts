@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
+import { requireDatabase } from '../middleware/error.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { authLimiter, searchLimiter } from '../middleware/security.js';
@@ -18,8 +20,12 @@ import { mailConfigured } from '../services/mailer.js';
 export const api = Router();
 
 api.get('/health', (_req, res) => {
-  res.json({ ok: true, time: new Date().toISOString(), ai: aiEnabled(), email: mailConfigured(), fx: fxInfo() });
+  const db = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
+  res.status(db === 'connected' ? 200 : 503).json({ ok: db === 'connected', time: new Date().toISOString(), db, ai: aiEnabled(), email: mailConfigured(), fx: fxInfo() });
 });
+
+/* Every other route needs the database. */
+api.use(requireDatabase);
 
 /* Auth (public) */
 const authR = Router();
