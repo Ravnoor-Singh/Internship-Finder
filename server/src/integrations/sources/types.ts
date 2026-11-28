@@ -1,0 +1,87 @@
+import type { HttpClient } from '../../utils/http.js';
+import type { StipendInfo, WorkMode } from '../../utils/jobParse.js';
+
+/** A listing as returned by an adapter, before normalisation/dedupe. */
+export interface RawJob {
+  externalId: string;
+  title: string;
+  company: string;
+  companyLogo?: string;
+  companyUrl?: string;
+  description?: string; // plain text (adapters convert HTML)
+  location?: string;
+  countries?: string[];
+  workMode?: WorkMode;
+  remoteScope?: 'worldwide' | 'restricted' | 'unknown';
+  remoteRegions?: string[];
+  employmentType?: string;
+  isInternship?: boolean;
+  experienceLevel?: string;
+  duration?: string;
+  stipend?: StipendInfo;
+  tags?: string[];
+  postedAt?: Date;
+  deadline?: Date;
+  applyUrl: string; // original application URL
+  sourceUrl?: string; // listing page on the source (attribution link)
+  via?: string; // e.g. "LinkedIn" when found through a search provider
+}
+
+export interface SearchQuery {
+  roles: string[];
+  /** Title variations searched for (shown to the user). */
+  variants: string[];
+  /** Short search phrases for APIs that take a text query (most relevant first). */
+  queries: string[];
+  /** Lower-cased terms; a listing is relevant if its title contains one. */
+  titleTerms: string[];
+  /** Lower-cased candidate skills, used as a secondary relevance signal. */
+  skillTerms: string[];
+  countries: string[];
+  cities: string[];
+  remote: boolean;
+  internshipFocus: boolean;
+  postedWithinDays: number;
+}
+
+export interface SourceContext {
+  http: HttpClient;
+}
+
+export type SourceMode = 'api' | 'feed' | 'search-api' | 'external';
+
+export interface ExternalLink {
+  label: string;
+  url: string;
+}
+
+export interface SourceAdapter {
+  key: string;
+  name: string;
+  homepage: string;
+  mode: SourceMode;
+  description: string;
+  /** How we access it and what the provider's terms ask of us. */
+  accessNotes: string;
+  /** Environment variables needed (credentialed adapters). */
+  requiresCredentials?: string[];
+  regions: string[];
+  internshipFocused?: boolean;
+  isConfigured(): boolean;
+  search?(q: SearchQuery, ctx: SourceContext): Promise<RawJob[]>;
+  externalLinks?(q: SearchQuery): ExternalLink[];
+}
+
+/** Relevance gate for feeds that cannot be searched server-side. */
+export function isRelevant(q: SearchQuery, title: string, tags: string[] = [], extra = ''): boolean {
+  const t = title.toLowerCase();
+  if (q.titleTerms.some((term) => t.includes(term))) return true;
+  const tagText = `${tags.join(' ')} ${extra}`.toLowerCase();
+  const skillHits = q.skillTerms.filter((s) => s.length > 2 && (t.includes(s) || tagText.includes(s))).length;
+  return skillHits >= 2;
+}
+
+export function withinDays(d: Date | undefined, days: number): boolean {
+  if (!days || !d) return true;
+  return Date.now() - d.getTime() <= days * 86400e3;
+}

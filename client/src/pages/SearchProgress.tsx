@@ -1,0 +1,140 @@
+import { useEffect } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import clsx from 'clsx';
+import { ArrowRight, CheckCircle2, CircleDashed, ExternalLink, KeyRound, Loader2, XCircle, Link2 } from 'lucide-react';
+import { api } from '../lib/api';
+import type { SearchRecord, SourceRun } from '../lib/types';
+import { formatDateTime } from '../lib/format';
+import { Badge, Card, PageHeader, SectionTitle, Skeleton } from '../components/ui';
+
+function StatusIcon({ s }: { s: SourceRun['status'] }) {
+  if (s === 'ok') return <CheckCircle2 className="size-4 text-emerald-600" />;
+  if (s === 'error') return <XCircle className="size-4 text-red-500" />;
+  if (s === 'running') return <Loader2 className="size-4 animate-spin text-brand-600" />;
+  if (s === 'skipped') return <KeyRound className="size-4 text-amber-500" />;
+  if (s === 'external') return <Link2 className="size-4 text-zinc-400" />;
+  return <CircleDashed className="size-4 text-zinc-300" />;
+}
+
+export default function SearchProgress() {
+  const { id } = useParams();
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ['search', id],
+    queryFn: async () => (await api.get<{ search: SearchRecord }>(`/searches/${id}`)).data.search,
+    refetchInterval: (query) => (query.state.data && ['completed', 'failed'].includes(query.state.data.status) ? false : 1500),
+  });
+  const s = q.data;
+  useEffect(() => {
+    if (s?.status === 'completed') {
+      qc.invalidateQueries({ queryKey: ['matches'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['notifications'] });
+    }
+  }, [s?.status, qc]);
+
+  if (q.isLoading) return <Skeleton className="h-96 w-full" />;
+  if (!s) return <p className="text-sm text-zinc-600">Search not found.</p>;
+
+  const auto = s.sources.filter((x) => x.mode !== 'external');
+  const done = auto.filter((x) => ['ok', 'error', 'skipped'].includes(x.status)).length;
+  const pct = auto.length ? Math.round((done / auto.length) * 100) : 100;
+  const external = s.sources.filter((x) => x.mode === 'external');
+  const finished = s.status === 'completed' || s.status === 'failed';
+
+  return (
+    <div>
+      <PageHeader
+        title={finished ? (s.status === 'completed' ? 'Search finished' : 'Search failed') : 'Searching…'}
+        description={`Started ${formatDateTime(s.startedAt ?? s.createdAt)}${s.trigger === 'scheduled' ? ' · scheduled search' : ''}`}
+        actions={
+          s.status === 'completed' && (
+            <Link to={`/results?search=${s._id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 text-sm font-medium text-white shadow-card hover:bg-brand-700">
+              View {s.totals.relevant} relevant results <ArrowRight className="size-4" />
+            </Link>
+          )
+        }
+      />
+
+      <Card className="mb-6 p-5">
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-medium text-zinc-800">{done} of {auto.length} sources done</span>
+          <span className="text-zinc-500 tabular-nums">{pct}%</span>
+        </div>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-zinc-100">
+          <div className={clsx('h-full rounded-full transition-all duration-500', s.status === 'failed' ? 'bg-red-500' : 'bg-brand-600')} style={{ width: `${pct}%` }} />
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ['Listings fetched', s.totals.fetched],
+            ['Unique after merging', s.totals.unique],
+            ['Relevant to you', s.totals.relevant],
+            ['New since last time', s.totals.newMatches],
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-lg bg-zinc-50 px-3 py-2.5">
+              <p className="text-[11px] text-zinc-500">{k}</p>
+              <p className="text-lg font-semibold text-zinc-900 tabular-nums">{finished ? v : '…'}</p>
+            </div>
+          ))}
+        </div>
+        {s.error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{s.error}</p>}
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="p-5">
+          <SectionTitle title="Sources searched" description="Live status of each source." />
+          <ul className="divide-y divide-zinc-100">
+            {auto.map((x) => (
+              <li key={x.key} className="flex items-start gap-3 py-2.5">
+                <span className="mt-0.5"><StatusIcon s={x.status} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-zinc-800">{x.name}</p>
+                  {x.status === 'error' && <p className="text-xs text-red-600">{x.error}</p>}
+                  {x.status === 'skipped' && <p className="text-xs text-amber-700">{x.error}</p>}
+                </div>
+                <div className="text-right text-xs text-zinc-500">
+                  {x.status === 'ok' && <Badge tone="green">{x.found} found</Badge>}
+                  {x.durationMs !== undefined && x.status !== 'skipped' && <p className="mt-0.5">{(x.durationMs / 1000).toFixed(1)}s</p>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card className="p-5">
+          <SectionTitle title="Search these sites yourself" description="These platforms do not allow automated access. Open the prepared searches; if you find a good role, add it with Import a job." />
+          {!external.length && <p className="text-sm text-zinc-500">No external-only sources selected.</p>}
+          <div className="space-y-4">
+            {external.map((x) => (
+              <div key={x.key}>
+                <p className="text-sm font-medium text-zinc-800">{x.name}</p>
+                <div className="mt-1.5 flex flex-col gap-1">
+                  {x.externalLinks.map((l) => (
+                    <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-[13px] text-brand-700 hover:underline">
+                      <ExternalLink className="size-3.5 shrink-0" /> {l.label}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          {external.length > 0 && (
+            <Link to="/import" className="mt-5 inline-flex text-[13px] font-medium text-zinc-700 hover:text-zinc-900">
+              Import a job by link →
+            </Link>
+          )}
+        </Card>
+      </div>
+
+      {s.queries.length > 0 && (
+        <Card className="mt-6 p-5">
+          <SectionTitle title="What we searched for" />
+          <div className="flex flex-wrap gap-1.5">
+            {s.queries.map((t) => <Badge key={t}>{t}</Badge>)}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
