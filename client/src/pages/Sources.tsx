@@ -44,13 +44,15 @@ export default function Sources() {
   });
 
   const counts = Object.fromEntries(ORDER.map((s) => [s, q.data?.filter((x) => x.status === s).length ?? 0])) as Record<SourceStatus, number>;
+  // "Needs API key" only appears when some source actually needs a key.
+  const shown = ORDER.filter((s) => s !== 'needs_key' || counts[s] > 0);
   const sorted = [...(q.data ?? [])].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
 
   return (
     <div>
       <PageHeader
         title="Job sources"
-        description="Which websites return real listings right now. We only use official APIs, public feeds and permitted search providers, and never bypass logins or anti-bot protection."
+        description="Which websites return real listings right now. We only use official APIs and public feeds, and never bypass logins or anti-bot protection."
         actions={
           <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} onClick={() => testAll.mutate()}>
             {testAll.isPending ? 'Testing sources…' : 'Refresh sources'}
@@ -58,8 +60,8 @@ export default function Sources() {
         }
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {ORDER.map((s) => (
+      <div className={`mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 ${shown.length === 6 ? 'lg:grid-cols-6' : 'lg:grid-cols-5'}`}>
+        {shown.map((s) => (
           <Card key={s} className="p-3.5">
             <p className="text-xs text-zinc-500">{SOURCE_STATUS[s].label}</p>
             <p className="mt-1 text-xl font-semibold tabular-nums">{counts[s]}</p>

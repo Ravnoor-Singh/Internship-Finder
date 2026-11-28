@@ -1,6 +1,6 @@
 import pLimit from 'p-limit';
 import type { Types } from 'mongoose';
-import { ADAPTERS, getAdapter } from '../integrations/sources/index.js';
+import { ADAPTERS, activeSourceKeys, getAdapter } from '../integrations/sources/index.js';
 import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
 import { Job, JobMatch, SearchHistory } from '../models/index.js';
 import { http } from '../utils/http.js';
@@ -45,7 +45,9 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
   if (!roles.length && !profile.skills.length) {
     throw badRequest('Add at least one preferred role or upload your CV before searching.');
   }
-  const selectedKeys = opts.sources?.length ? opts.sources : raw.sources?.length ? raw.sources : undefined;
+  // Saved selections may still name removed sources; ignore those, and search everything if none are left.
+  const chosen = activeSourceKeys(opts.sources?.length ? opts.sources : raw.sources);
+  const selectedKeys = chosen.length ? chosen : undefined;
   const adapters = selectAdapters(selectedKeys);
   if (!adapters.length) throw badRequest('No valid sources selected.');
 
@@ -234,7 +236,6 @@ export async function rescoreAllForUser(userId: Types.ObjectId) {
 const METHOD: Record<SourceAdapter['mode'], string> = {
   api: 'Official API',
   feed: 'Public feed',
-  'search-api': 'Search API (key needed)',
   external: 'External search links',
 };
 

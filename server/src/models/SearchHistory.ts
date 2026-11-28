@@ -4,7 +4,7 @@ const sourceRunSchema = new Schema(
   {
     key: String,
     name: String,
-    mode: String, // api | feed | search-api | external
+    mode: String, // api | feed | external (older records may say search-api)
     status: {
       type: String,
       enum: ['pending', 'running', 'ok', 'error', 'skipped', 'external'],

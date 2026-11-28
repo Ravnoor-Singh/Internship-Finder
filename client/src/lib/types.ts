@@ -132,7 +132,7 @@ export interface SourceInfo {
   key: string;
   name: string;
   homepage: string;
-  mode: 'api' | 'feed' | 'search-api' | 'external';
+  mode: 'api' | 'feed' | 'external';
   description: string;
   accessNotes: string;
   regions: string[];

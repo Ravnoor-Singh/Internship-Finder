@@ -1,9 +1,12 @@
 import { z } from 'zod';
+import { activeSourceKeys } from '../integrations/sources/index.js';
 import { APPLICATION_STATUSES, CURRENCIES, EXPERIENCE_LEVELS, INTERNSHIP_TYPES, WORK_MODES } from '../models/index.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
 const shortText = (max = 120) => z.string().trim().max(max);
 const list = (max = 30, item = shortText()) => z.array(item).max(max).default([]);
+/** Source selections keep only sources that exist today, so removed sources are never searched. */
+const sourceSelection = list(40, shortText(40)).transform(activeSourceKeys);
 const csvList = z
   .union([z.string(), z.array(z.string())])
   .optional()
@@ -100,7 +103,7 @@ export const preferencesSchema = z.object({
   workAuthorization: shortText(300).default(''),
   needsVisaSponsorship: z.boolean().default(false),
   internshipTypes: z.array(z.enum(INTERNSHIP_TYPES)).max(5).default([]),
-  sources: list(40, shortText(40)),
+  sources: sourceSelection,
   schedule: z
     .object({
       enabled: z.boolean().default(false),
@@ -115,7 +118,7 @@ export const preferencesSchema = z.object({
 });
 
 export const startSearchSchema = z.object({
-  sources: list(40, shortText(40)),
+  sources: sourceSelection,
   roles: list(20, shortText(100)),
 });
 

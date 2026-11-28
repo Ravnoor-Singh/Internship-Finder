@@ -24,7 +24,7 @@ export interface RawJob {
   deadline?: Date;
   applyUrl: string; // original application URL
   sourceUrl?: string; // listing page on the source (attribution link)
-  via?: string; // e.g. "LinkedIn" when found through a search provider
+  via?: string; // e.g. "LinkedIn" when a listing was found through an aggregator
 }
 
 export interface SearchQuery {
@@ -48,7 +48,7 @@ export interface SourceContext {
   http: HttpClient;
 }
 
-export type SourceMode = 'api' | 'feed' | 'search-api' | 'external';
+export type SourceMode = 'api' | 'feed' | 'external';
 
 export interface ExternalLink {
   label: string;

@@ -293,7 +293,7 @@ describe('provider HTTP errors', () => {
   it('retries a temporary failure once, then classifies errors without leaking URLs', async () => {
     const { http, clearHttpCache, UpstreamError } = await import('../src/utils/http.js');
     const { describeSourceError } = await import('../src/services/sourceHealth.js');
-    const { adzuna } = await import('../src/integrations/sources/adzuna.js');
+    const keyed = { key: 'demo', name: 'Demo API', mode: 'api', requiresCredentials: ['DEMO_APP_ID', 'DEMO_APP_KEY'] } as never;
     const { vi } = await import('vitest');
     clearHttpCache();
     const fetchMock = vi.fn()
@@ -305,12 +305,12 @@ describe('provider HTTP errors', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
       fetchMock.mockReset().mockResolvedValue(new Response('no', { status: 401 }));
-      const auth = await http.getJson('https://api.adzuna.com/v1/api/jobs/gb/search/1?app_key=SECRET').catch((e) => e);
+      const auth = await http.getJson('https://api.demo.example/v1/jobs?app_key=SECRET').catch((e) => e);
       expect(auth).toBeInstanceOf(UpstreamError);
       expect(auth.kind).toBe('auth');
       expect(fetchMock).toHaveBeenCalledTimes(1); // auth errors are not retried
-      const msg = describeSourceError(adzuna, auth).message;
-      expect(msg).toMatch(/rejected the API key.*ADZUNA_APP_ID \/ ADZUNA_APP_KEY/);
+      const msg = describeSourceError(keyed, auth).message;
+      expect(msg).toMatch(/rejected the API key.*DEMO_APP_ID \/ DEMO_APP_KEY/);
       expect(msg).not.toContain('SECRET');
 
       fetchMock.mockReset().mockResolvedValue(new Response('<html>maintenance</html>', { status: 200 }));
@@ -324,5 +324,15 @@ describe('provider HTTP errors', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('source status', () => {
+  it('still reports a missing key for any source that declares one', async () => {
+    const { sourceStatus } = await import('../src/services/sourceHealth.js');
+    const keyed = { key: 'demo', name: 'Demo', mode: 'api', requiresCredentials: ['DEMO_KEY'], missingCredentials: () => ['DEMO_KEY'], isConfigured: () => false } as never;
+    expect(sourceStatus(keyed)).toMatchObject({ status: 'needs_key', note: expect.stringContaining('DEMO_KEY') });
+    const external = { key: 'x', name: 'X', mode: 'external', isConfigured: () => true } as never;
+    expect(sourceStatus(external).status).toBe('external');
   });
 });

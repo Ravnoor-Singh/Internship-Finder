@@ -145,6 +145,22 @@ describe('CV upload and analysis', () => {
 });
 
 describe('preferences', () => {
+  it('drops removed sources from saved and new source selections without losing other data', async () => {
+    const { agent, id } = await newUser();
+    const def = (await agent.get('/api/preferences')).body.preferences;
+    const saved = await agent.put('/api/preferences').send({ ...def, roles: ['Web Developer Intern'], sources: ['himalayas', 'jobicy', 'googlejobs', 'internshala'] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.preferences.sources).toEqual(['himalayas', 'internshala']);
+    // A selection saved before the removal (only removed sources) still reads cleanly...
+    const { UserPreferences } = await import('../src/models/index.js');
+    await UserPreferences.updateOne({ user: id }, { $set: { sources: ['adzuna', 'jooble'] } });
+    const read = (await agent.get('/api/preferences')).body.preferences;
+    expect(read.sources).toEqual([]);
+    expect(read.roles).toEqual(['Web Developer Intern']);
+    // ...and the database record itself is left untouched.
+    expect((await UserPreferences.findOne({ user: id }).lean())!.sources).toEqual(['adzuna', 'jooble']);
+  });
+
   it('saves and validates preferences', async () => {
     const { agent } = await newUser();
     const def = await agent.get('/api/preferences');
@@ -198,13 +214,12 @@ describe('discovery, matching, dashboard and tracking', () => {
       'remoteok.com': new Error('HTTP 503 from remoteok.com'),
       'himalayas.app': fx.himalayasFixture,
       'weworkremotely.com': fx.wwrFixture,
-      'arbeitnow.com': fx.arbeitnowFixture,
       'raw.githubusercontent.com': fx.simplifyFixture,
-      'jobicy.com': fx.jobicyFixture,
       'frankfurter': { rates: { INR: 93, EUR: 0.91, GBP: 0.76 } },
     });
     const history = await startSearch(new mongoose.Types.ObjectId(userId), {
-      sources: ['remotive', 'remoteok', 'himalayas', 'weworkremotely', 'arbeitnow', 'simplify', 'jobicy', 'internshala', 'googlejobs'],
+      // 'jobicy' and 'googlejobs' were removed from the app: they must be ignored, not searched.
+      sources: ['remotive', 'remoteok', 'himalayas', 'weworkremotely', 'simplify', 'internshala', 'jobicy', 'googlejobs'],
     }, { http });
     const done = await waitFor(async () => {
       const h = await SearchHistory.findById(history._id).lean();
@@ -217,9 +232,10 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.himalayas.found).toBe(1);
     expect(byKey.internshala.status).toBe('external');
     expect(byKey.internshala.externalLinks.length).toBeGreaterThan(0);
-    expect(byKey.googlejobs.status).toBe('skipped');
-    expect(byKey.googlejobs.error).toMatch(/SEARCH_API_KEY/);
-    expect(done.totals.unique).toBeGreaterThanOrEqual(5);
+    expect(byKey.googlejobs).toBeUndefined();
+    expect(byKey.jobicy).toBeUndefined();
+    expect(http.calls.some((u) => /jobicy|serpapi|adzuna|jooble|arbeitnow/.test(u))).toBe(false);
+    expect(done.totals.unique).toBeGreaterThanOrEqual(4);
     expect(done.totals.relevant).toBeGreaterThan(0);
     expect(done.queries).toEqual(expect.arrayContaining(['Full Stack Developer Intern']));
 
@@ -234,8 +250,8 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.remotive.lastResultsAt).toBeTruthy();
     expect(byKey.remoteok).toMatchObject({ status: 'error', consecutiveFailures: 1 });
     expect(byKey.remoteok.lastError).toMatch(/503/);
-    expect(byKey.googlejobs).toMatchObject({ status: 'needs_key', runnable: false });
-    expect(byKey.googlejobs.missingCredentials).toEqual(['SERPAPI_API_KEY (or SEARCH_API_KEY)']);
+    for (const removed of ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble']) expect(byKey[removed]).toBeUndefined();
+    expect(res.body.sources.some((s: { status: string }) => s.status === 'needs_key')).toBe(false);
     expect(byKey.internshala).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
     // Never queried in this test run, so it must not claim to work.
     expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
@@ -259,8 +275,7 @@ describe('discovery, matching, dashboard and tracking', () => {
   it('tests a single source connection and refuses external-only or unknown sources', async () => {
     await agent.post('/api/sources/internshala/test').expect(400);
     await agent.post('/api/sources/not-a-source/test').expect(404);
-    const keyed = await agent.post('/api/sources/googlejobs/test').expect(200);
-    expect(keyed.body.result).toMatchObject({ status: 'needs_key', count: 0 });
+    await agent.post('/api/sources/googlejobs/test').expect(404); // removed source
 
     const { testSource } = await import('../src/services/sourceHealth.js');
     const { remotive } = await import('../src/integrations/sources/remotive.js');
@@ -286,8 +301,8 @@ describe('discovery, matching, dashboard and tracking', () => {
 
     const remote = await agent.get('/api/matches?view=all&modes=remote');
     expect(remote.body.items.every((i: { job: { workMode: string } }) => i.job.workMode === 'remote')).toBe(true);
-    const germany = await agent.get('/api/matches?view=all&countries=Germany');
-    expect(germany.body.items.map((i: { job: { company: string } }) => i.job.company)).toContain('Berlin Startup GmbH');
+    const us = await agent.get('/api/matches?view=all&countries=United%20States');
+    expect(us.body.items.map((i: { job: { company: string } }) => i.job.company)).toContain('Stripe');
     const bySource = await agent.get('/api/matches?view=all&sources=himalayas');
     expect(bySource.body.items).toHaveLength(1);
     const company = await agent.get('/api/matches?view=all&sort=company');
@@ -306,7 +321,7 @@ describe('discovery, matching, dashboard and tracking', () => {
     const d = await agent.get('/api/dashboard');
     expect(d.status).toBe(200);
     expect(d.body.totals.discovered).toBeGreaterThan(0);
-    expect(d.body.totals.sourcesSearched).toBe(6);
+    expect(d.body.totals.sourcesSearched).toBe(4); // remotive, himalayas, weworkremotely, simplify (remoteok failed)
     expect(d.body.topMatches.length).toBeGreaterThan(0);
   });
 
@@ -399,13 +414,13 @@ describe('duplicate detection', () => {
     await clearDb();
     const base = { externalId: 'a1', title: 'Backend Intern', company: 'Initech Ltd', applyUrl: 'https://initech.example/jobs/9?utm_source=x', description: 'Node.js APIs and PostgreSQL for payments.', location: 'Remote' };
     const r1 = await upsertJob(base, 'remotive', 'Remotive');
-    const r2 = await upsertJob({ ...base, externalId: 'zz', company: 'Initech', applyUrl: 'https://www.initech.example/jobs/9', stipend: { min: 900, max: 900, currency: 'USD', period: 'month', disclosed: true, unpaid: false } }, 'jobicy', 'Jobicy');
+    const r2 = await upsertJob({ ...base, externalId: 'zz', company: 'Initech', applyUrl: 'https://www.initech.example/jobs/9', stipend: { min: 900, max: 900, currency: 'USD', period: 'month', disclosed: true, unpaid: false } }, 'remoteok', 'Remote OK');
     expect(r1!.created).toBe(true);
     expect(r2!.created).toBe(false);
     const job = await Job.findById(r1!.job._id).lean();
-    expect(job!.sources.map((s) => s.source)).toEqual(['remotive', 'jobicy']);
+    expect(job!.sources.map((s) => s.source)).toEqual(['remotive', 'remoteok']);
     expect(job!.stipend!.disclosed).toBe(true);
-    const r3 = await upsertJob({ ...base, externalId: 'b2', applyUrl: 'https://other.example/x', title: 'Backend Intern', company: 'Initech', location: 'Pune', description: 'Completely different internship about mobile games in Unity and C#.' }, 'arbeitnow', 'Arbeitnow');
+    const r3 = await upsertJob({ ...base, externalId: 'b2', applyUrl: 'https://other.example/x', title: 'Backend Intern', company: 'Initech', location: 'Pune', description: 'Completely different internship about mobile games in Unity and C#.' }, 'himalayas', 'Himalayas');
     expect(r3!.created).toBe(true);
     expect(await Job.countDocuments()).toBe(2);
     expect(await JobMatch.countDocuments()).toBe(0);

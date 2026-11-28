@@ -114,44 +114,6 @@ export const wwrFixture = `<?xml version="1.0" encoding="UTF-8"?>
 </item>
 </channel></rss>`;
 
-export const arbeitnowFixture = {
-  data: [
-    {
-      slug: 'werkstudent-full-stack-berlin-1',
-      company_name: 'Berlin Startup GmbH',
-      title: 'Working Student Full Stack Developer (m/w/d)',
-      description: '<p>React, Node.js, Docker. 6 months internship possible.</p>',
-      remote: false,
-      url: 'https://www.arbeitnow.com/jobs/companies/berlin-startup/werkstudent-full-stack-berlin-1',
-      tags: ['Software Development'],
-      job_types: ['Werkstudent', 'working student'],
-      location: 'Berlin',
-      created_at: now - 7200,
-    },
-  ],
-};
-
-export const jobicyFixture = {
-  jobs: [
-    {
-      id: 5001,
-      url: 'https://jobicy.com/jobs/5001-frontend-developer',
-      jobTitle: 'Frontend Developer',
-      companyName: 'Hooli',
-      jobIndustry: ['Programming'],
-      jobType: ['Full-Time'],
-      jobGeo: 'Anywhere',
-      jobLevel: 'Junior',
-      jobExcerpt: 'React and CSS',
-      jobDescription: '<p>React, HTML, CSS, JavaScript</p>',
-      pubDate: iso(3),
-      annualSalaryMin: 20000,
-      annualSalaryMax: 30000,
-      salaryCurrency: 'EUR',
-    },
-  ],
-};
-
 export const simplifyFixture = [
   {
     source: 'Simplify',
@@ -170,57 +132,3 @@ export const simplifyFixture = [
   },
   { id: 'sim-2', company_name: 'Old Co', title: 'Software Engineer Intern', active: false, url: 'https://old.example/job', locations: ['NYC'] },
 ];
-
-export const serpFixture = {
-  jobs_results: [
-    {
-      job_id: 'g1',
-      title: 'MERN Stack Developer Intern',
-      company_name: 'Bright Labs',
-      location: 'Bengaluru, Karnataka, India',
-      via: 'LinkedIn',
-      description: 'Work with React, Node.js, Express and MongoDB. Stipend ₹15,000 per month. Duration 6 months internship.',
-      detected_extensions: { posted_at: '2 days ago', schedule_type: 'Internship', salary: '₹15K a month' },
-      apply_options: [
-        { title: 'LinkedIn', link: 'https://www.linkedin.com/jobs/view/123' },
-        { title: 'Bright Labs', link: 'https://brightlabs.example/careers/mern-intern' },
-      ],
-      share_link: 'https://www.google.com/search?ibp=htl;jobs#g1',
-    },
-  ],
-};
-
-export const adzunaFixture = {
-  results: [
-    {
-      id: '777',
-      title: 'Graduate Web Developer',
-      description: 'JavaScript and React',
-      company: { display_name: 'Tyrell' },
-      location: { display_name: 'London, UK' },
-      salary_min: 28000,
-      salary_max: 32000,
-      salary_is_predicted: '0',
-      contract_time: 'full_time',
-      created: iso(4),
-      redirect_url: 'https://www.adzuna.co.uk/jobs/details/777',
-    },
-  ],
-};
-
-export const joobleFixture = {
-  jobs: [
-    {
-      id: 9,
-      title: 'Python Developer Intern',
-      location: 'Pune, India',
-      snippet: 'Python, Django, SQL',
-      salary: '₹10,000 per month',
-      source: 'naukri.com',
-      type: 'Internship',
-      link: 'https://jooble.org/desc/9',
-      company: 'Wayne Tech',
-      updated: iso(1),
-    },
-  ],
-};

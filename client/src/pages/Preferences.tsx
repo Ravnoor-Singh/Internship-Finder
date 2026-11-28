@@ -277,7 +277,6 @@ export default function Preferences() {
               </div>
               <p className="mt-3 text-xs text-zinc-500">
                 <span className="font-medium text-zinc-700">External search</span> sites do not allow automated access, so they only add ready-made search links to your results.{' '}
-                <span className="font-medium text-zinc-700">Needs API key</span> sources are skipped until the key is added on the server.{' '}
                 <Link to="/sources" className="font-medium text-brand-700 hover:underline">Check source health</Link>
               </p>
             </>
