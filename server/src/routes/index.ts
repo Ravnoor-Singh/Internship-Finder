@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { requireDatabase } from '../middleware/error.js';
+import { env } from '../config/env.js';
+import { runDueSearches, sendFollowUpReminders } from '../services/scheduler.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { authLimiter, searchLimiter } from '../middleware/security.js';
@@ -21,7 +23,17 @@ export const api = Router();
 
 api.get('/health', (_req, res) => {
   const db = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
-  res.status(db === 'connected' ? 200 : 503).json({ ok: db === 'connected', time: new Date().toISOString(), db, ai: aiEnabled(), email: mailConfigured(), fx: fxInfo() });
+  res.status(db === 'connected' ? 200 : 503).json({ ok: db === 'connected', time: new Date().toISOString(), db, ai: aiEnabled(), email: mailConfigured(), fx: fxInfo(), maxUploadMb: env.MAX_UPLOAD_MB });
+});
+
+/* Scheduled searches and reminders, called by Vercel Cron (or any scheduler) with the CRON_SECRET. */
+api.get('/cron/scheduled-searches', async (req, res) => {
+  if (!env.CRON_SECRET) return res.status(503).json({ message: 'Scheduled searches are not configured (CRON_SECRET is not set).', code: 'CRON_DISABLED' });
+  if (req.headers.authorization !== `Bearer ${env.CRON_SECRET}`) return res.status(401).json({ message: 'Unauthorized', code: 'UNAUTHORIZED' });
+  if (mongoose.connection.readyState !== 1) return res.status(503).json({ message: 'Database not connected', code: 'DB_UNAVAILABLE' });
+  await runDueSearches();
+  await sendFollowUpReminders();
+  res.json({ ok: true });
 });
 
 /* Every other route needs the database. */

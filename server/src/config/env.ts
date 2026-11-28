@@ -10,7 +10,10 @@ const schema = z.object({
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   JWT_EXPIRES_IN: z.string().default('7d'),
   FILE_STORAGE_DIR: z.string().default('./storage'),
-  MAX_UPLOAD_MB: z.coerce.number().positive().default(8),
+  // Vercel rejects request bodies over 4.5 MB, so the default there is 4 MB.
+  MAX_UPLOAD_MB: z.coerce.number().positive().default(process.env.VERCEL ? 4 : 8),
+  /** Secret Vercel Cron sends as "Authorization: Bearer <CRON_SECRET>" to run scheduled searches. */
+  CRON_SECRET: z.string().optional().default(''),
   /** Company boards to read, e.g. "greenhouse:stripe,lever:palantir,ashby:ramp". Empty = built-in list. */
   COMPANY_BOARDS: z.string().optional().default(''),
   SIMPLIFY_REPOS: z
@@ -36,6 +39,11 @@ if (!parsed.success) {
   const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
   console.error(`Invalid environment configuration:\n${issues}\nCopy server/.env.example to server/.env and fill it in.`);
   process.exit(1);
+}
+
+// On Vercel, default the public URL (CORS, links in emails) to the production domain.
+if (!process.env.CLIENT_URL && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+  parsed.data.CLIENT_URL = `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
 }
 
 export const env = parsed.data;

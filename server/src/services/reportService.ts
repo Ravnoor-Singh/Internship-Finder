@@ -1,8 +1,6 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Types } from 'mongoose';
-import { reportsDir } from '../config/env.js';
+import { saveFile } from './fileStore.js';
 import { JobMatch, PDFReport, SavedJob, User } from '../models/index.js';
 import { buildReportPdf, type ReportJob } from './pdfService.js';
 import { loadMatchContext } from './userContext.js';
@@ -137,16 +135,12 @@ export async function generateCsvReport(userId: Types.ObjectId, filters: ReportF
 }
 
 async function storeReport(userId: Types.ObjectId, data: Buffer, format: 'pdf' | 'csv', filters: ReportFilters, count: number, at: Date) {
-  await fs.mkdir(reportsDir, { recursive: true });
   const storedName = `${crypto.randomUUID()}.${format}`;
-  await fs.writeFile(path.join(reportsDir, storedName), data);
+  await saveFile('report', storedName, data, { user: userId, contentType: format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf' });
   const base = `Internship_Report_${at.toISOString().slice(0, 10)}`;
   const filename = await uniqueFilename(userId, base, format);
   const report = await PDFReport.create({ user: userId, filename, storedName, filters, jobCount: count, size: data.length, format });
   return report;
 }
 
-export function reportFilePath(storedName: string) {
-  const safe = path.basename(storedName);
-  return path.join(reportsDir, safe);
-}
+

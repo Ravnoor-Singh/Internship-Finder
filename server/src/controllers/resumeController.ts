@@ -1,8 +1,7 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request, Response } from 'express';
-import { uploadsDir } from '../config/env.js';
+import { deleteFile, readFile, saveFile } from '../services/fileStore.js';
 import { Resume } from '../models/index.js';
 import { currentUser } from '../middleware/auth.js';
 import { badRequest, notFound } from '../utils/errors.js';
@@ -12,6 +11,7 @@ import { aiEnabled, analyzeResumeWithAi } from '../services/aiResumeService.js';
 import { canonicalSkill } from '../services/skills.js';
 import { rescoreAllForUser } from '../services/searchService.js';
 import { uniq } from '../utils/text.js';
+import { runInBackground } from '../utils/background.js';
 
 const MIME: Record<string, string> = {
   pdf: 'application/pdf',
@@ -47,9 +47,8 @@ export async function uploadResume(req: Request, res: Response) {
   const { kind, text } = await extractResumeText(file.buffer);
   const analysis = await runAnalysis(text);
 
-  await fs.mkdir(uploadsDir, { recursive: true });
   const storedName = `${crypto.randomUUID()}.${kind}`;
-  await fs.writeFile(path.join(uploadsDir, storedName), file.buffer);
+  await saveFile('resume', storedName, file.buffer, { user: u.oid, contentType: MIME[kind] });
 
   const previous = await Resume.findOne({ user: u.oid }).select('+storedName').lean();
   const doc = await Resume.findOneAndUpdate(
@@ -69,9 +68,9 @@ export async function uploadResume(req: Request, res: Response) {
     { upsert: true, returnDocument: 'after' },
   ).lean();
   if (previous?.storedName && previous.storedName !== storedName) {
-    await fs.rm(path.join(uploadsDir, path.basename(previous.storedName)), { force: true });
+    await deleteFile('resume', previous.storedName);
   }
-  void rescoreAllForUser(u.oid).catch(() => undefined);
+  runInBackground(rescoreAllForUser(u.oid), 'Rescoring after CV upload');
   res.status(201).json({ resume: view(doc), aiUsed: analysis.analyzedBy === 'ai', aiAvailable: aiEnabled() });
 }
 
@@ -118,19 +117,20 @@ export async function reanalyzeResume(req: Request, res: Response) {
 export async function downloadResume(req: Request, res: Response) {
   const doc = await Resume.findOne({ user: currentUser(req).oid }).select('+storedName').lean();
   if (!doc) throw notFound('No CV uploaded yet');
-  const file = path.join(uploadsDir, path.basename(doc.storedName));
+  const data = await readFile('resume', doc.storedName);
+  if (!data) throw notFound('The CV file is missing. Please upload it again.');
   res.setHeader('Content-Type', doc.mimeType);
   res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(doc.originalName)}"`);
   res.setHeader('Cache-Control', 'private, no-store');
-  res.sendFile(file);
+  res.send(data);
 }
 
 export async function deleteResume(req: Request, res: Response) {
   const u = currentUser(req);
   const doc = await Resume.findOne({ user: u.oid }).select('+storedName').lean();
   if (!doc) throw notFound('No CV uploaded yet');
-  await fs.rm(path.join(uploadsDir, path.basename(doc.storedName)), { force: true });
+  await deleteFile('resume', doc.storedName);
   await Resume.deleteOne({ _id: doc._id });
-  void rescoreAllForUser(u.oid).catch(() => undefined);
+  runInBackground(rescoreAllForUser(u.oid), 'Rescoring after CV deletion');
   res.json({ ok: true });
 }

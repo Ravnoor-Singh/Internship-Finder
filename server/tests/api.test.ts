@@ -107,13 +107,22 @@ describe('authentication', () => {
 describe('CV upload and analysis', () => {
   it('parses a PDF CV and extracts skills', async () => {
     const { agent } = await newUser();
-    const res = await agent.post('/api/resume').attach('file', await makePdf(), { filename: 'cv.pdf', contentType: 'application/pdf' });
+    const pdf = await makePdf();
+    const res = await agent.post('/api/resume').attach('file', pdf, { filename: 'cv.pdf', contentType: 'application/pdf' });
     expect(res.status).toBe(201);
     expect(res.body.resume.analysis.skills).toEqual(expect.arrayContaining(['React', 'Node.js', 'Express', 'MongoDB']));
     expect(res.body.resume.storedName).toBeUndefined();
-    const file = await agent.get('/api/resume/file');
+    const file = await agent.get('/api/resume/file').buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
     expect(file.status).toBe(200);
     expect(file.headers['content-type']).toBe('application/pdf');
+    // The file is stored in MongoDB and comes back byte-for-byte.
+    expect(Buffer.compare(file.body as Buffer, pdf)).toBe(0);
+    const { StoredFile } = await import('../src/models/index.js');
+    expect(await StoredFile.countDocuments({ kind: 'resume' })).toBeGreaterThan(0);
   });
 
   it('parses a DOCX CV, supports edits, replacement and deletion', async () => {

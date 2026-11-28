@@ -5,6 +5,7 @@ import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/
 import { Job, JobMatch, SearchHistory } from '../models/index.js';
 import { http } from '../utils/http.js';
 import { logger } from '../utils/logger.js';
+import { runInBackground } from '../utils/background.js';
 import { upsertJob } from './jobStore.js';
 import { matchJob, type MatchPreferences, type MatchProfile } from './matchingService.js';
 import { buildSearchQuery } from './queryBuilder.js';
@@ -82,13 +83,15 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
 
   running.add(id);
   // Fire and forget; errors are recorded on the history document.
-  void runSearch(history._id, userId, adapters, query, { ...prefs, roles }, profile, ctx)
+  // Runs after the response; on Vercel, waitUntil keeps the function alive until it finishes.
+  const work = runSearch(history._id, userId, adapters, query, { ...prefs, roles }, profile, ctx)
     .catch(async (err) => {
       logger.error('Search failed', err);
       await SearchHistory.updateOne({ _id: history._id }, { status: 'failed', error: (err as Error).message, finishedAt: new Date() });
       await notify(userId, { type: 'search_failed', title: 'Search failed', body: 'Your internship search could not finish. Please try again.', link: `/search/${history._id}` });
     })
     .finally(() => running.delete(id));
+  runInBackground(work, 'Search');
 
   return history;
 }

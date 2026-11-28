@@ -9,3 +9,4 @@ export * from './Application.js';
 export * from './SearchHistory.js';
 export * from './PDFReport.js';
 export * from './Notification.js';
+export * from './StoredFile.js';
