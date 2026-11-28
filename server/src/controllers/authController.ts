@@ -1,9 +1,7 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
-import { env, uploadsDir } from '../config/env.js';
+import { env } from '../config/env.js';
 import {
   Application,
   JobMatch,
@@ -18,7 +16,7 @@ import {
 import { clearAuthCookie, currentUser, setAuthCookie, signToken } from '../middleware/auth.js';
 import { badRequest, conflict, unauthorized } from '../utils/errors.js';
 import { sendMail } from '../services/mailer.js';
-import { reportFilePath } from '../services/reportService.js';
+import { deleteAllFilesOfUser, deleteFile } from '../services/fileStore.js';
 import { logger } from '../utils/logger.js';
 
 const BCRYPT_ROUNDS = 12;
@@ -149,9 +147,10 @@ export async function deleteAccount(req: Request, res: Response) {
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) throw badRequest('Password is incorrect.');
 
   const resume = await Resume.findOne({ user: u.oid }).select('+storedName').lean();
-  if (resume?.storedName) await fs.rm(path.join(uploadsDir, path.basename(resume.storedName)), { force: true });
+  if (resume?.storedName) await deleteFile('resume', resume.storedName);
   const reports = await PDFReport.find({ user: u.oid }).select('+storedName').lean();
-  for (const r of reports) await fs.rm(reportFilePath(r.storedName), { force: true });
+  for (const r of reports) await deleteFile('report', r.storedName);
+  await deleteAllFilesOfUser(u.oid);
 
   await Promise.all([
     Resume.deleteMany({ user: u.oid }),

@@ -92,14 +92,15 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `MONGODB_URI` | in production | MongoDB connection string. Leave empty in development to use the built-in database |
 | `JWT_SECRET` | **yes** | At least 16 characters. In production the server refuses to start with the example value |
 | `JWT_EXPIRES_IN` | – | Session length, default `7d` |
-| `FILE_STORAGE_DIR` | – | Private folder for uploaded CVs and generated reports, default `./storage` (inside `server/`) |
-| `MAX_UPLOAD_MB` | – | CV size limit, default `8` |
+| `FILE_STORAGE_DIR` | – | Folder older versions used for CVs and reports, default `./storage`. New files are stored in MongoDB |
+| `MAX_UPLOAD_MB` | – | CV size limit, default `8` (`4` on Vercel) |
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
 | `AI_API_KEY` / `AI_MODEL` | optional | Anthropic API key. If set, Claude improves CV analysis. Without it, a built-in rule-based analyzer is used |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | optional | Email for password resets and job alerts. If `SMTP_HOST` is empty, reset links are printed to the server console |
 | `MATCH_WEIGHTS` | optional | JSON override for match-score weights (see [How matching works](#how-matching-works)) |
-| `ENABLE_SCHEDULER` | – | `true` (default) runs users' scheduled searches |
+| `ENABLE_SCHEDULER` | – | `true` (default) runs users' scheduled searches on a long-running server |
+| `CRON_SECRET` | on Vercel | Secret that Vercel Cron sends to `/api/cron/scheduled-searches` to run scheduled searches |
 
 Where to get keys:
 
@@ -312,13 +313,38 @@ npm run build --prefix client
 
 ## Production deployment
 
-1. Set `NODE_ENV=production`, a real `MONGODB_URI` (for example MongoDB Atlas), a strong `JWT_SECRET`, and `CLIENT_URL` set to your public origin.
+### Vercel (recommended)
+
+The repo is ready for Vercel: `vercel.json` builds both apps, serves `client/dist` as static files, and runs the whole Express API as one serverless function (`api/index.js`).
+
+1. Create a free **MongoDB Atlas** cluster. Add a database user, allow network access from `0.0.0.0/0` (Vercel has no fixed IPs), and copy the connection string.
+2. Import the GitHub repo in Vercel (framework preset **Other**; the settings come from `vercel.json`).
+3. In **Project → Settings → Environment Variables**, add:
+
+   | Variable | Value |
+   |---|---|
+   | `MONGODB_URI` | Your Atlas connection string (include a database name, e.g. `…mongodb.net/internship_finder`) |
+   | `JWT_SECRET` | A long random string: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+   | `CRON_SECRET` | Another random string; Vercel Cron sends it to run scheduled searches |
+   | `CLIENT_URL` | Optional. Defaults to the project's production domain |
+
+4. Deploy, then open `/api/health` on your domain. It should report `"db": "connected"`.
+
+How the app adapts to serverless hosting:
+
+- **Files:** uploaded CVs and generated reports are stored in MongoDB (`storedfiles` collection), not on disk. Files saved on disk by older local versions are still read.
+- **Searches** run after the response is sent, kept alive with Vercel's `waitUntil` (function limit: 300 s; a full search takes about 10–20 s).
+- **Scheduled searches** run from Vercel Cron once a day (06:00 UTC, the Hobby plan's limit) through `/api/cron/scheduled-searches`. Due schedules run on the next daily tick.
+- **Upload limit** is 4 MB on Vercel, because Vercel rejects request bodies over 4.5 MB.
+- **In-memory state** (rate limits, response caches) is per function instance, so limits are approximate.
+
+### Any Node host
+
+1. Set `NODE_ENV=production`, a real `MONGODB_URI`, a strong `JWT_SECRET`, and `CLIENT_URL` set to your public origin.
 2. Build both apps with `npm run build`.
-3. Start the server with `npm start`.
+3. Start the server with `npm start`. It also serves the built React app from `client/dist`, so the whole app runs on one origin and one port, and it runs scheduled searches itself (every 10 minutes).
 
-In production the Express server also serves the built React app from `client/dist`, so the whole app runs on one origin and one port. Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a strict Content Security Policy is applied. Put it behind HTTPS (a reverse proxy or your host's TLS).
-
-Make sure `FILE_STORAGE_DIR` points to persistent, private storage. It holds uploaded CVs and generated reports, and is never served publicly.
+Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a strict Content Security Policy is applied to API responses. Put it behind HTTPS.
 
 ---
 

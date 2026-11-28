@@ -23,6 +23,9 @@ export default function CvUpload() {
   const { refresh } = useAuth();
   const [progress, setProgress] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The server's limit (4 MB when hosted on Vercel, 8 MB otherwise).
+  const health = useQuery({ queryKey: ['health'], queryFn: async () => (await api.get<{ maxUploadMb?: number }>('/health')).data, staleTime: 3600_000 });
+  const maxMb = health.data?.maxUploadMb ?? 4;
   const q = useQuery({ queryKey: ['resume'], queryFn: async () => (await api.get<{ resume: Resume | null; aiAvailable: boolean }>('/resume')).data });
 
   const upload = useMutation({
@@ -61,10 +64,10 @@ export default function CvUpload() {
   const dz = useDropzone({
     accept: ACCEPT,
     maxFiles: 1,
-    maxSize: 8 * 1024 * 1024,
+    maxSize: maxMb * 1024 * 1024,
     disabled: upload.isPending,
     onDropAccepted: (files) => upload.mutate(files[0]),
-    onDropRejected: (r) => toast.error(r[0]?.errors[0]?.code === 'file-too-large' ? 'File is larger than 8 MB.' : 'Please choose a PDF, DOC or DOCX file.'),
+    onDropRejected: (r) => toast.error(r[0]?.errors[0]?.code === 'file-too-large' ? `File is larger than ${maxMb} MB.` : 'Please choose a PDF, DOC or DOCX file.'),
   });
 
   const resume = q.data?.resume;
@@ -100,7 +103,7 @@ export default function CvUpload() {
               ) : (
                 <>
                   <p className="mt-4 text-sm font-medium text-zinc-900">{dz.isDragActive ? 'Drop your CV here' : resume ? 'Drop a new file to replace your CV' : 'Drag and drop your CV here'}</p>
-                  <p className="mt-1 text-xs text-zinc-500">PDF, DOC or DOCX · up to 8 MB · or click to choose a file</p>
+                  <p className="mt-1 text-xs text-zinc-500">PDF, DOC or DOCX · up to {maxMb} MB · or click to choose a file</p>
                 </>
               )}
             </div>

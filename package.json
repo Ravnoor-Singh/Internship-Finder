@@ -2,6 +2,7 @@
   "name": "internship-finder",
   "private": true,
   "version": "1.0.0",
+  "type": "module",
   "description": "MERN app that finds internships from many job sources, ranks them against your CV and builds PDF reports.",
   "scripts": {
     "install:all": "npm install --prefix server && npm install --prefix client",

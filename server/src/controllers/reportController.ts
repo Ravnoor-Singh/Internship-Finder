@@ -1,9 +1,9 @@
-import fs from 'node:fs';
 import type { Request, Response } from 'express';
 import { Notification, PDFReport } from '../models/index.js';
 import { currentUser } from '../middleware/auth.js';
 import { notFound } from '../utils/errors.js';
-import { generateCsvReport, generatePdfReport, reportFilePath, type ReportFilters } from '../services/reportService.js';
+import { generateCsvReport, generatePdfReport, type ReportFilters } from '../services/reportService.js';
+import { deleteFile, readFile } from '../services/fileStore.js';
 
 export async function createReport(req: Request, res: Response) {
   const u = currentUser(req);
@@ -22,19 +22,19 @@ export async function listReports(req: Request, res: Response) {
 export async function downloadReport(req: Request, res: Response) {
   const r = await PDFReport.findOne({ _id: req.params.id, user: currentUser(req).oid }).select('+storedName').lean();
   if (!r) throw notFound('Report not found');
-  const file = reportFilePath(r.storedName);
-  if (!fs.existsSync(file)) throw notFound('Report file is missing. Please generate it again.');
+  const data = await readFile('report', r.storedName);
+  if (!data) throw notFound('Report file is missing. Please generate it again.');
   res.setHeader('Content-Type', r.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf');
   const disposition = req.query.inline === '1' && r.format === 'pdf' ? 'inline' : 'attachment';
   res.setHeader('Content-Disposition', `${disposition}; filename="${r.filename}"`);
   res.setHeader('Cache-Control', 'private, no-store');
-  res.sendFile(file);
+  res.send(data);
 }
 
 export async function deleteReport(req: Request, res: Response) {
   const r = await PDFReport.findOne({ _id: req.params.id, user: currentUser(req).oid }).select('+storedName').lean();
   if (!r) throw notFound('Report not found');
-  await fs.promises.rm(reportFilePath(r.storedName), { force: true });
+  await deleteFile('report', r.storedName);
   await PDFReport.deleteOne({ _id: r._id });
   res.json({ ok: true });
 }
