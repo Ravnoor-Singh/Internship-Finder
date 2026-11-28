@@ -9,6 +9,7 @@ import { simplify } from './simplify.js';
 import { googlejobs } from './googlejobs.js';
 import { adzuna } from './adzuna.js';
 import { jooble } from './jooble.js';
+import { companyboards } from './companyboards.js';
 import { externalSources } from './external.js';
 
 /**
@@ -19,6 +20,7 @@ export const ADAPTERS: SourceAdapter[] = [
   himalayas,
   weworkremotely,
   simplify,
+  companyboards,
   remotive,
   remoteok,
   arbeitnow,

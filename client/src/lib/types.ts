@@ -138,13 +138,40 @@ export interface SourceInfo {
   regions: string[];
   internshipFocused: boolean;
   requiresCredentials: string[];
+  /** Environment variables that are not set right now. */
+  missingCredentials: string[];
   configured: boolean;
-  searchable: boolean;
+  /** Can be queried by the server right now (implemented and keys present). */
+  runnable: boolean;
+  /** Human label for how it is accessed, e.g. "Official API". */
+  method: string;
+  /** Verified integration state, from real requests to the provider. */
+  status: SourceStatus;
+  statusNote: string;
   lastRunAt?: string;
+  lastSuccessAt?: string;
+  lastResultsAt?: string;
   lastStatus: string;
   lastError?: string;
+  lastErrorKind?: string;
   lastCount: number;
+  lastTrigger?: 'search' | 'test';
+  consecutiveFailures: number;
   externalLinks: { label: string; url: string }[];
+}
+
+export type SourceStatus = 'searchable' | 'needs_key' | 'external' | 'unavailable' | 'error' | 'not_tested';
+
+export interface SourceTestResult {
+  key: string;
+  name: string;
+  status: SourceStatus;
+  note: string;
+  count: number;
+  internships?: number;
+  durationMs: number;
+  samples: { title: string; company: string; applyUrl: string }[];
+  error?: string;
 }
 
 export interface ResumeAnalysis {

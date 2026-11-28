@@ -258,3 +258,71 @@ describe('private address detection (SSRF guard)', () => {
     for (const ip of ['2606:4700:4700::1111', '2001:4860:4860::8888', '::ffff:8.8.8.8', '64:ff9b::8.8.8.8']) expect(isPrivateIp(ip), ip).toBe(false);
   });
 });
+
+describe('internship focus', () => {
+  it('hides senior, mid-level and full-time roles unless the user chose them', async () => {
+    const { internshipFocusGate } = await import('../src/services/matchingService.js');
+    const prefs = { experienceLevels: ['internship', 'entry'], internshipTypes: ['internship'] } as never;
+    const job = (o: Record<string, unknown>) => ({ title: 'Developer', isInternship: false, experienceLevel: 'unknown', employmentType: 'unknown', ...o }) as never;
+    expect(internshipFocusGate(job({ title: 'Software Engineer Intern', isInternship: true }), prefs)).toBeNull();
+    expect(internshipFocusGate(job({ title: 'Senior React Developer', experienceLevel: 'senior' }), prefs)).toMatch(/Senior role/);
+    expect(internshipFocusGate(job({ experienceLevel: 'mid' }), prefs)).toMatch(/Mid-level/);
+    expect(internshipFocusGate(job({ experienceText: '5+ years' }), prefs)).toMatch(/5\+ years/);
+    expect(internshipFocusGate(job({ title: 'Junior Developer', experienceLevel: 'entry', employmentType: 'full-time' }), prefs)).toBeNull();
+    expect(internshipFocusGate(job({ employmentType: 'full-time' }), prefs)).toMatch(/internships only/);
+    const wantsFullTime = { experienceLevels: ['internship', 'entry'], internshipTypes: ['internship', 'full-time'] } as never;
+    expect(internshipFocusGate(job({ employmentType: 'full-time' }), wantsFullTime)).toBeNull();
+    const wantsMid = { experienceLevels: ['mid'], internshipTypes: ['full-time'] } as never;
+    expect(internshipFocusGate(job({ experienceLevel: 'senior', employmentType: 'full-time' }), wantsMid)).toBeNull();
+  });
+
+  it('recognises internships described only in the job description', async () => {
+    const { DESCRIBED_AS_INTERNSHIP, normaliseRaw } = await import('../src/services/jobStore.js');
+    expect(DESCRIBED_AS_INTERNSHIP.test('This 6-month internship is based in Pune.')).toBe(true);
+    expect(DESCRIBED_AS_INTERNSHIP.test('Our internship program runs every summer.')).toBe(true);
+    expect(DESCRIBED_AS_INTERNSHIP.test('You have completed an internship in web development.')).toBe(false);
+    expect(DESCRIBED_AS_INTERNSHIP.test('We offer a learning stipend.')).toBe(false);
+    const n = normaliseRaw({ externalId: '1', title: 'Web Developer', company: 'X', applyUrl: 'https://x.example/1', description: 'This paid internship lasts 3 months.' }, 'k', 'K');
+    expect(n).toMatchObject({ isInternship: true, employmentType: 'internship', experienceLevel: 'internship' });
+    const senior = normaliseRaw({ externalId: '2', title: 'Senior Dev', company: 'X', applyUrl: 'https://x.example/2', experienceLevel: 'senior', description: 'Mentor our internship program.' }, 'k', 'K');
+    expect(senior.isInternship).toBe(false);
+  });
+});
+
+describe('provider HTTP errors', () => {
+  it('retries a temporary failure once, then classifies errors without leaking URLs', async () => {
+    const { http, clearHttpCache, UpstreamError } = await import('../src/utils/http.js');
+    const { describeSourceError } = await import('../src/services/sourceHealth.js');
+    const { adzuna } = await import('../src/integrations/sources/adzuna.js');
+    const { vi } = await import('vitest');
+    clearHttpCache();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+      .mockResolvedValueOnce(new Response('{"ok":1}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      expect(await http.getJson('https://api.example.com/jobs?app_key=SECRET')).toEqual({ ok: 1 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      fetchMock.mockReset().mockResolvedValue(new Response('no', { status: 401 }));
+      const auth = await http.getJson('https://api.adzuna.com/v1/api/jobs/gb/search/1?app_key=SECRET').catch((e) => e);
+      expect(auth).toBeInstanceOf(UpstreamError);
+      expect(auth.kind).toBe('auth');
+      expect(fetchMock).toHaveBeenCalledTimes(1); // auth errors are not retried
+      const msg = describeSourceError(adzuna, auth).message;
+      expect(msg).toMatch(/rejected the API key.*ADZUNA_APP_ID \/ ADZUNA_APP_KEY/);
+      expect(msg).not.toContain('SECRET');
+
+      fetchMock.mockReset().mockResolvedValue(new Response('<html>maintenance</html>', { status: 200 }));
+      const bad = await http.getJson('https://api.example.com/other').catch((e) => e);
+      expect(bad.kind).toBe('malformed');
+
+      fetchMock.mockReset().mockRejectedValue(new TypeError('fetch failed'));
+      const net = await http.getJson('https://api.example.com/down?api_key=SECRET', { retries: 0 }).catch((e) => e);
+      expect(net.kind).toBe('network');
+      expect(String(net.message)).not.toContain('SECRET');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

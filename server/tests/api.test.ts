@@ -227,6 +227,53 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(hist.body.items[0]._id).toBe(String(history._id));
   });
 
+  it('reports source status from real runs, not from configuration', async () => {
+    const res = await agent.get('/api/sources').expect(200);
+    const byKey = Object.fromEntries(res.body.sources.map((s: { key: string }) => [s.key, s])) as Record<string, Record<string, unknown>>;
+    expect(byKey.remotive).toMatchObject({ status: 'searchable', runnable: true, lastStatus: 'ok', lastTrigger: 'search' });
+    expect(byKey.remotive.lastResultsAt).toBeTruthy();
+    expect(byKey.remoteok).toMatchObject({ status: 'error', consecutiveFailures: 1 });
+    expect(byKey.remoteok.lastError).toMatch(/503/);
+    expect(byKey.googlejobs).toMatchObject({ status: 'needs_key', runnable: false });
+    expect(byKey.googlejobs.missingCredentials).toEqual(['SERPAPI_API_KEY (or SEARCH_API_KEY)']);
+    expect(byKey.internshala).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
+    // Never queried in this test run, so it must not claim to work.
+    expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
+    // Secrets never reach the client.
+    expect(JSON.stringify(res.body)).not.toMatch(/api_key=|app_key=/);
+  });
+
+  it('marks a source unavailable after repeated failures and recovers after a success', async () => {
+    const { remoteok } = await import('../src/integrations/sources/remoteok.js');
+    const { recordFailure, recordSuccess, sourceStatus } = await import('../src/services/sourceHealth.js');
+    const { JobSource } = await import('../src/models/index.js');
+    await recordFailure(remoteok, new Error('boom'), 10, 'test');
+    await recordFailure(remoteok, new Error('boom'), 10, 'test');
+    expect(sourceStatus(remoteok, await JobSource.findOne({ key: 'remoteok' }).lean()).status).toBe('unavailable');
+    await recordSuccess(remoteok, 4, 10, 'test');
+    const h = await JobSource.findOne({ key: 'remoteok' }).lean();
+    expect(h!.consecutiveFailures).toBe(0);
+    expect(sourceStatus(remoteok, h).status).toBe('searchable');
+  });
+
+  it('tests a single source connection and refuses external-only or unknown sources', async () => {
+    await agent.post('/api/sources/internshala/test').expect(400);
+    await agent.post('/api/sources/not-a-source/test').expect(404);
+    const keyed = await agent.post('/api/sources/googlejobs/test').expect(200);
+    expect(keyed.body.result).toMatchObject({ status: 'needs_key', count: 0 });
+
+    const { testSource } = await import('../src/services/sourceHealth.js');
+    const { remotive } = await import('../src/integrations/sources/remotive.js');
+    const ok = await testSource(remotive, { http: fakeHttp({ 'remotive.com': fx.remotiveFixture }) });
+    expect(ok.status).toBe('searchable');
+    expect(ok.count).toBeGreaterThan(0);
+    expect(ok.samples[0].applyUrl).toMatch(/^https:\/\/remotive\.com\//);
+    const { UpstreamError } = await import('../src/utils/http.js');
+    const bad = await testSource(remotive, { http: fakeHttp({ 'remotive.com': new UpstreamError('HTTP 429 from remotive.com', 'rate_limit', 429) }) });
+    expect(bad.status).toBe('error');
+    expect(bad.error).toMatch(/Rate limit reached/);
+  });
+
   it('lists matches with scores, filters and sorting', async () => {
     const all = await agent.get('/api/matches?view=all&sort=match');
     expect(all.status).toBe(200);

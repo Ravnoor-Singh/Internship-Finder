@@ -65,6 +65,8 @@ export interface SourceAdapter {
   accessNotes: string;
   /** Environment variables needed (credentialed adapters). */
   requiresCredentials?: string[];
+  /** Which of the required environment variables are not set right now. */
+  missingCredentials?: () => string[];
   regions: string[];
   internshipFocused?: boolean;
   isConfigured(): boolean;

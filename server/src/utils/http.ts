@@ -16,6 +16,8 @@ export interface RequestOpts {
   headers?: Record<string, string>;
   /** Cache the response in memory for this many seconds. */
   cacheTtlSec?: number;
+  /** Extra attempts after a network error, 429 or 5xx. Default: 1 for GET, 0 for POST. */
+  retries?: number;
 }
 
 const cache = new Map<string, { at: number; ttl: number; body: string }>();
@@ -46,21 +48,74 @@ async function request(url: string, init: RequestInit, opts: RequestOpts = {}): 
     const hit = cacheGet(cacheKey);
     if (hit !== undefined) return hit;
   }
-  const res = await fetch(url, {
-    ...init,
-    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json, text/xml, text/html;q=0.8, */*;q=0.5', ...opts.headers },
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 20000),
-    redirect: 'follow',
-  });
-  if (!res.ok) throw new AppError(502, `HTTP ${res.status} from ${new URL(url).hostname}`, 'UPSTREAM_ERROR');
-  const body = await res.text();
-  if (opts.cacheTtlSec) cacheSet(cacheKey, body, opts.cacheTtlSec);
-  return body;
+  const host = new URL(url).hostname;
+  const attempts = opts.retries ?? (init.method === 'POST' ? 0 : 1);
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        ...init,
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json, text/xml, text/html;q=0.8, */*;q=0.5', ...opts.headers },
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 20000),
+        redirect: 'follow',
+      });
+    } catch (err) {
+      // Network failure or timeout. Never include the URL: some APIs carry keys in it.
+      const timedOut = (err as Error)?.name === 'TimeoutError' || (err as Error)?.name === 'AbortError';
+      if (attempt < attempts) {
+        await delay(800 * (attempt + 1));
+        continue;
+      }
+      throw new UpstreamError(timedOut ? `${host} did not answer in time` : `Could not connect to ${host}`, timedOut ? 'timeout' : 'network');
+    }
+    if (res.ok) {
+      const body = await res.text();
+      if (opts.cacheTtlSec) cacheSet(cacheKey, body, opts.cacheTtlSec);
+      return body;
+    }
+    const retryable = res.status === 429 || res.status >= 500;
+    if (retryable && attempt < attempts) {
+      const after = Number(res.headers.get('retry-after'));
+      await delay(Number.isFinite(after) && after > 0 && after <= 5 ? after * 1000 : 1000 * (attempt + 1));
+      continue;
+    }
+    throw new UpstreamError(`HTTP ${res.status} from ${host}`, UpstreamError.kindFor(res.status), res.status);
+  }
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export type UpstreamErrorKind = 'auth' | 'rate_limit' | 'not_found' | 'server' | 'http' | 'timeout' | 'network' | 'malformed';
+
+/** A failed call to a job provider, with a machine-readable kind for clear status messages. */
+export class UpstreamError extends AppError {
+  constructor(
+    message: string,
+    public kind: UpstreamErrorKind,
+    public upstreamStatus?: number,
+  ) {
+    super(502, message, 'UPSTREAM_ERROR', { kind, upstreamStatus });
+  }
+  static kindFor(status: number): UpstreamErrorKind {
+    if (status === 401 || status === 403) return 'auth';
+    if (status === 429) return 'rate_limit';
+    if (status === 404 || status === 410) return 'not_found';
+    if (status >= 500) return 'server';
+    return 'http';
+  }
+}
+
+function parseJson<T>(text: string, url: string): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new UpstreamError(`Unexpected (non-JSON) response from ${new URL(url).hostname}`, 'malformed');
+  }
 }
 
 export const http: HttpClient = {
   async getJson<T>(url: string, opts?: RequestOpts) {
-    return JSON.parse(await request(url, { method: 'GET' }, opts)) as T;
+    return parseJson<T>(await request(url, { method: 'GET' }, opts), url);
   },
   getText(url: string, opts?: RequestOpts) {
     return request(url, { method: 'GET' }, opts);
@@ -71,7 +126,7 @@ export const http: HttpClient = {
       { method: 'POST', body: JSON.stringify(body) },
       { ...opts, headers: { 'Content-Type': 'application/json', ...opts?.headers } },
     );
-    return JSON.parse(text) as T;
+    return parseJson<T>(text, url);
   },
 };
 

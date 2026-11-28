@@ -1,7 +1,10 @@
 import type { Request, Response } from 'express';
 import { JobSource, SearchHistory } from '../models/index.js';
 import { currentUser } from '../middleware/auth.js';
-import { notFound } from '../utils/errors.js';
+import pLimit from 'p-limit';
+import { badRequest, notFound } from '../utils/errors.js';
+import { http } from '../utils/http.js';
+import { sourceStatus, testSource, type TestResult } from '../services/sourceHealth.js';
 import { isSearchRunning, sourceCatalog, startSearch } from '../services/searchService.js';
 import { buildSearchQuery } from '../services/queryBuilder.js';
 import { loadMatchContext } from '../services/userContext.js';
@@ -25,12 +28,20 @@ export async function listSources(req: Request, res: Response) {
   const sources = sourceCatalog().map((s) => {
     const h = byKey.get(s.key);
     const adapter = ADAPTERS.find((a) => a.key === s.key)!;
+    const st = sourceStatus(adapter, h);
     return {
       ...s,
+      status: st.status,
+      statusNote: st.note,
       lastRunAt: h?.lastRunAt,
+      lastSuccessAt: h?.lastSuccessAt,
+      lastResultsAt: h?.lastResultsAt,
       lastStatus: h?.lastStatus ?? 'never',
       lastError: h?.lastError || undefined,
+      lastErrorKind: h?.lastErrorKind || undefined,
       lastCount: h?.lastCount ?? 0,
+      lastTrigger: h?.lastTrigger,
+      consecutiveFailures: h?.consecutiveFailures ?? 0,
       externalLinks: adapter.externalLinks?.(query) ?? [],
     };
   });
@@ -67,4 +78,20 @@ export async function deleteSearch(req: Request, res: Response) {
   const r = await SearchHistory.deleteOne({ _id: req.params.id, user: u.oid, status: { $ne: 'running' } });
   if (!r.deletedCount) throw notFound('Search not found');
   res.json({ ok: true });
+}
+
+/** Runs one source for real with a broad internship query and records its health. */
+export async function testSourceConnection(req: Request, res: Response) {
+  const adapter = ADAPTERS.find((a) => a.key === req.params.key);
+  if (!adapter) throw notFound('Unknown source');
+  if (adapter.mode === 'external') throw badRequest(`${adapter.name} has no direct integration to test. It opens search links on the website instead.`);
+  res.json({ result: await testSource(adapter, { http }) });
+}
+
+/** "Refresh sources": tests every source that can be queried right now. */
+export async function testAllSources(_req: Request, res: Response) {
+  const limit = pLimit(3);
+  const testable = ADAPTERS.filter((a) => a.mode !== 'external');
+  const results: TestResult[] = await Promise.all(testable.map((a) => limit(() => testSource(a, { http }))));
+  res.json({ results });
 }

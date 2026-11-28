@@ -94,8 +94,9 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `JWT_EXPIRES_IN` | – | Session length, default `7d` |
 | `FILE_STORAGE_DIR` | – | Private folder for uploaded CVs and generated reports, default `./storage` (inside `server/`) |
 | `MAX_UPLOAD_MB` | – | CV size limit, default `8` |
-| `SEARCH_API_PROVIDER` / `SEARCH_API_KEY` | optional | SerpAPI Google Jobs. Covers listings from LinkedIn, Indeed, Glassdoor and many company sites |
-| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna API (India, UK, US, Germany, Netherlands, France, Singapore, Canada and more) |
+| `SERPAPI_API_KEY` | optional | SerpAPI Google Jobs. Covers listings from LinkedIn, Indeed, Glassdoor and many company sites. The older name `SEARCH_API_KEY` also works |
+| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna API (India, UK, US, Germany, Netherlands, France, Singapore, Canada and more). `ADZUNA_API_KEY` is accepted for the key |
+| `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
 | `JOOBLE_API_KEY` | optional | Jooble API (worldwide) |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
 | `AI_API_KEY` / `AI_MODEL` | optional | Anthropic API key. If set, Claude improves CV analysis. Without it, a built-in rule-based analyzer is used |
@@ -116,7 +117,22 @@ Where to get keys:
 
 ## Job sources
 
-Every source is an independent adapter in `server/src/integrations/sources/`. Each one says how it is accessed and what the provider's terms ask for. The **Sources** page in the app shows the same information, including which sources are ready and which need keys.
+Every source is an independent adapter in `server/src/integrations/sources/`. Each one says how it is accessed and what the provider's terms ask for.
+
+### Source status
+
+The app shows each source's **verified** state. It comes from real requests to the provider, not from whether an adapter file exists:
+
+| Status | Meaning |
+|---|---|
+| **Searchable** | Returned real listings in a verified request (a search or "Test connection") |
+| **Not tested** | Implemented and ready, but not queried yet, or connected without returning listings yet |
+| **Needs API key** | Implemented, but the server is missing the key named on the card. Skipped until it is added |
+| **External search** | No permitted direct access. Opens targeted search links; listings are not imported |
+| **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
+| **Unavailable** | Failed 3 times in a row |
+
+The **Job sources** page shows a health table (status, last successful search, results), a **Test connection** button per source and **Refresh sources** to test them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
 
 ### Searched directly (no key needed)
 
@@ -129,27 +145,28 @@ Every source is an independent adapter in `server/src/integrations/sources/`. Ea
 | **Remote OK** | Official public JSON API | Remote jobs. Links back to Remote OK as its terms require. Cached 2 h |
 | **Arbeitnow** | Free public job board API | Germany and Europe, including working-student roles. Cached 1 h |
 | **Jobicy** | Official public API | Remote jobs. Credited with a link, and applications go to the original job URL. Cached 2 h |
+| **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Groww and more, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
 
 ### Searched when you add a key
 
 | Source | Key(s) | Notes |
 |---|---|---|
-| **Google Jobs (SerpAPI)** | `SEARCH_API_KEY` | A permitted search provider. Brings in LinkedIn, Indeed, Glassdoor and company career sites, and keeps the original apply links (it records "via LinkedIn" and so on) |
+| **Google Jobs (SerpAPI)** | `SERPAPI_API_KEY` | A permitted search provider. Brings in LinkedIn, Indeed, Glassdoor and company career sites, and keeps the original apply links (it records "via LinkedIn" and so on) |
 | **Adzuna** | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Only advertised salaries are used. Adzuna's own estimates are ignored |
 | **Jooble** | `JOOBLE_API_KEY` | Worldwide aggregator |
 
-### Search links only
+### External search (links only)
 
-These platforms offer no public API or feed, and their terms don't allow automated collection, so the app **does not scrape them**. Instead it builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**.
+These platforms offer no public API or feed, and their terms don't allow automated collection (several also block it in `robots.txt` or with bot protection), so the app **does not scrape them**. Instead it builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**.
 
 | Platform | Notes |
 |---|---|
 | Internshala | Keyword and work-from-home search links |
 | HiringCafe | Search link per role |
 | Welcome to the Jungle | Search filtered to internships |
-| Wellfound | Needs a Wellfound login. Also a Google `site:` search |
-| Y Combinator – Work at a Startup | Needs a login. YC's public job board is linked too |
-| LinkedIn Jobs | Also covered by Google Jobs when `SEARCH_API_KEY` is set |
+| Wellfound | Needs a Wellfound login. Also a Google `site:` search. Many Wellfound startups are reachable through **Company career boards** |
+| Y Combinator – Work at a Startup | Needs a login. YC's public job board is linked too. Many YC companies hire through Ashby, Lever or Greenhouse, so add them to `COMPANY_BOARDS` |
+| LinkedIn Jobs | Also covered by Google Jobs when `SERPAPI_API_KEY` is set |
 | Indeed | The Indeed Publisher API is closed to new developers. Also covered by Google Jobs |
 | Glassdoor | Also covered by Google Jobs |
 | Startup.jobs | Search link |
@@ -180,6 +197,8 @@ Each listing gets a 0–100% score made of weighted parts:
 Weights are normalised so they always sum to 1. You can override any of them with `MATCH_WEIGHTS`, for example `MATCH_WEIGHTS={"skills":0.4,"title":0.2}`.
 
 Every score comes with the reasons behind it, the skills you have, the skills you're missing, and possible eligibility issues (for example, location restrictions on a remote job). A score is a guide to relevance. It does not predict whether you'll be selected.
+
+**Internship focus.** A role counts as an internship when its title or employment type says so, or when its description describes the role itself as one ("this 6-month internship…", "our internship program"). Roles outside your choices are hidden from "Relevant" results: senior and mid-level roles, roles asking for 3+ years, and (when you selected internships only) full-time roles that aren't entry-level. Selecting other experience levels or employment types in Preferences brings them back. Hidden roles stay visible under "All" with the reason.
 
 Stipends in different currencies are only compared after conversion, using European Central Bank rates (via frankfurter.dev, with open.er-api.com as a fallback). Listings with no disclosed stipend, or unpaid ones, are included or left out according to your toggles.
 
@@ -254,7 +273,8 @@ All routes are under `/api`. Everything except `/health` and the public `/auth` 
 | Account | `PATCH /account`, `POST /account/password`, `DELETE /account` |
 | CV | `GET/POST/DELETE /resume`, `GET /resume/text`, `GET /resume/file`, `PUT /resume/analysis`, `POST /resume/reanalyze` |
 | Preferences | `GET/PUT /preferences` |
-| Search | `GET /sources`, `POST/GET /searches`, `GET/DELETE /searches/:id` |
+| Sources | `GET /sources` (with verified status), `POST /sources/:key/test`, `POST /sources/test` (test all) |
+| Search | `POST/GET /searches`, `GET/DELETE /searches/:id` |
 | Results | `GET /dashboard`, `GET /matches`, `GET /matches/facets`, `POST/DELETE /matches/:jobId/exclude` |
 | Jobs | `GET /jobs/:id`, `POST /jobs/:id/verify`, `POST /jobs/import/preview`, `POST /jobs/import` |
 | Tracking | `GET /saved`, `POST/DELETE /saved/:jobId`, `GET/POST /applications`, `PATCH/DELETE /applications/:id` |
@@ -335,7 +355,8 @@ Make sure `FILE_STORAGE_DIR` points to persistent, private storage. It holds upl
 ## Known limitations
 
 - **Major platforms are search links only.** Internshala, HiringCafe, Welcome to the Jungle, Wellfound, Work at a Startup, LinkedIn, Indeed, Glassdoor, Startup.jobs, Handshake and AICTE offer no permitted automated access, so their listings only enter the app through Google Jobs (with a SerpAPI key, for the platforms Google indexes) or through manual import.
-- **The keyless sources lean towards remote jobs.** Himalayas, Remotive, Remote OK, We Work Remotely and Jobicy are remote job boards, and Simplify covers mainly the US and Canada. For on-site roles in India or Europe, add Adzuna, Jooble or SerpAPI keys.
+- **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK, We Work Remotely and Jobicy are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add Adzuna, Jooble or SerpAPI keys, or add Indian companies to `COMPANY_BOARDS`.
+- **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
 - **Provider formats can change.** Adapters are tested against recorded responses. Run `npm run test:live` now and then to catch changes.
 - **Remotive listings are delayed by 24 hours** by Remotive itself.
 - **Link verification runs on demand**, from the job details page, not on a schedule. Many sites block automated checks, and those links stay "unverified".

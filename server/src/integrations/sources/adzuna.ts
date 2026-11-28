@@ -44,8 +44,9 @@ export const adzuna: SourceAdapter = {
   homepage: 'https://www.adzuna.com/',
   mode: 'search-api',
   description: 'Job search API covering India, UK, Germany, Netherlands, France, Singapore, Switzerland, US, Canada and more.',
-  accessNotes: 'Official API. Requires ADZUNA_APP_ID and ADZUNA_APP_KEY (free developer keys). Adzuna-estimated salaries are ignored; only advertised pay is used.',
+  accessNotes: 'Official API. Requires ADZUNA_APP_ID and ADZUNA_APP_KEY (free developer keys from developer.adzuna.com). Adzuna-estimated salaries are ignored; only advertised pay is used.',
   requiresCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'],
+  missingCredentials: () => [...(env.ADZUNA_APP_ID ? [] : ['ADZUNA_APP_ID']), ...(env.ADZUNA_APP_KEY ? [] : ['ADZUNA_APP_KEY (or ADZUNA_API_KEY)'])],
   regions: Object.keys(COUNTRY_CODES),
   isConfigured: () => Boolean(env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY),
   async search(q, { http }) {

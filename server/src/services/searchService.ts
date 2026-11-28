@@ -2,7 +2,7 @@ import pLimit from 'p-limit';
 import type { Types } from 'mongoose';
 import { ADAPTERS, getAdapter } from '../integrations/sources/index.js';
 import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
-import { Job, JobMatch, JobSource, SearchHistory } from '../models/index.js';
+import { Job, JobMatch, SearchHistory } from '../models/index.js';
 import { http } from '../utils/http.js';
 import { logger } from '../utils/logger.js';
 import { upsertJob } from './jobStore.js';
@@ -12,8 +12,8 @@ import { loadMatchContext } from './userContext.js';
 import { loadRates } from './fxService.js';
 import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
+import { SOURCE_TIMEOUT_MS, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
 
-const SOURCE_TIMEOUT_MS = 90_000;
 const running = new Set<string>(); // userIds with a search in progress
 
 export interface StartSearchOptions {
@@ -72,8 +72,8 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
       key: a.key,
       name: a.name,
       mode: a.mode,
-      status: a.mode === 'external' ? 'external' : a.isConfigured() ? 'pending' : 'skipped',
-      error: a.mode !== 'external' && !a.isConfigured() ? `Needs ${a.requiresCredentials?.join(', ')} in server/.env` : undefined,
+      status: a.mode === 'external' ? 'external' : missingCredentials(a).length ? 'skipped' : 'pending',
+      error: missingCredentials(a).length ? `Not searched: needs ${missingCredentials(a).join(' and ')} in server/.env` : undefined,
       externalLinks: a.mode === 'external' ? a.externalLinks?.(query) ?? [] : [],
     })),
   });
@@ -103,7 +103,7 @@ async function runSearch(
   const startedAt = new Date();
   await loadRates(ctx.http);
   const limit = pLimit(4);
-  const runnable = adapters.filter((a) => a.mode !== 'external' && a.isConfigured() && a.search);
+  const runnable = adapters.filter((a) => a.mode !== 'external' && !missingCredentials(a).length && a.search);
   const jobIds = new Set<string>();
   let fetched = 0;
 
@@ -131,23 +131,13 @@ async function runSearch(
             { _id: historyId, 'sources.key': adapter.key },
             { $set: { 'sources.$.status': 'ok', 'sources.$.found': stored, 'sources.$.durationMs': Date.now() - started } },
           );
-          await JobSource.updateOne(
-            { key: adapter.key },
-            { $set: { name: adapter.name, lastRunAt: new Date(), lastSuccessAt: new Date(), lastStatus: 'ok', lastCount: stored, lastError: '' }, $inc: { totalRuns: 1 } },
-            { upsert: true },
-          );
+          await recordSuccess(adapter, results.length, Date.now() - started, 'search');
         } catch (err) {
           // One failed source never stops the whole search.
-          const message = (err as Error).message?.slice(0, 300) ?? 'Unknown error';
-          logger.warn(`Source ${adapter.key} failed: ${message}`);
+          const { message } = await recordFailure(adapter, err, Date.now() - started, 'search');
           await SearchHistory.updateOne(
             { _id: historyId, 'sources.key': adapter.key },
             { $set: { 'sources.$.status': 'error', 'sources.$.error': message, 'sources.$.durationMs': Date.now() - started } },
-          );
-          await JobSource.updateOne(
-            { key: adapter.key },
-            { $set: { name: adapter.name, lastRunAt: new Date(), lastStatus: 'error', lastError: message }, $inc: { totalRuns: 1 } },
-            { upsert: true },
           );
         }
       }),
@@ -241,6 +231,13 @@ export async function rescoreAllForUser(userId: Types.ObjectId) {
   return { relevant: r.relevant, total: ids.length };
 }
 
+const METHOD: Record<SourceAdapter['mode'], string> = {
+  api: 'Official API',
+  feed: 'Public feed',
+  'search-api': 'Search API (key needed)',
+  external: 'External search links',
+};
+
 export function sourceCatalog() {
   return ADAPTERS.map((a) => ({
     key: a.key,
@@ -252,25 +249,12 @@ export function sourceCatalog() {
     regions: a.regions,
     internshipFocused: Boolean(a.internshipFocused),
     requiresCredentials: a.requiresCredentials ?? [],
-    configured: a.isConfigured(),
-    searchable: a.mode !== 'external' && a.isConfigured(),
+    missingCredentials: missingCredentials(a),
+    configured: a.mode === 'external' || !missingCredentials(a).length,
+    /** Can be queried from the server right now (implemented, keys present). */
+    runnable: a.mode !== 'external' && !missingCredentials(a).length && Boolean(a.search),
+    method: METHOD[a.mode],
   }));
 }
 
-export { getAdapter };
-
-function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(msg)), ms);
-    p.then(
-      (v) => {
-        clearTimeout(t);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(t);
-        reject(e);
-      },
-    );
-  });
-}
+export { getAdapter, sourceStatus };

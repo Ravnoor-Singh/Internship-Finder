@@ -1,63 +1,154 @@
-import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink, KeyRound, Link2, XCircle } from 'lucide-react';
-import { api } from '../lib/api';
-import type { SourceInfo } from '../lib/types';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { ExternalLink, KeyRound, PlugZap, RefreshCw } from 'lucide-react';
+import { api, errorMessage } from '../lib/api';
+import type { SourceInfo, SourceStatus, SourceTestResult } from '../lib/types';
 import { timeAgo } from '../lib/format';
-import { Badge, Card, PageHeader, Skeleton } from '../components/ui';
+import { Button, Card, PageHeader, Skeleton } from '../components/ui';
+import { SOURCE_STATUS, SourceStatusBadge } from '../components/SourceStatus';
 
-const MODE: Record<SourceInfo['mode'], { label: string; tone: 'green' | 'blue' | 'amber' | 'neutral' }> = {
-  api: { label: 'Official API', tone: 'green' },
-  feed: { label: 'Public feed', tone: 'green' },
-  'search-api': { label: 'Search provider', tone: 'blue' },
-  external: { label: 'External search links', tone: 'neutral' },
-};
+const ORDER: SourceStatus[] = ['searchable', 'not_tested', 'error', 'unavailable', 'needs_key', 'external'];
 
 export default function Sources() {
+  const qc = useQueryClient();
   const q = useQuery({ queryKey: ['sources'], queryFn: async () => (await api.get<{ sources: SourceInfo[] }>('/sources')).data.sources });
-  const counts = {
-    direct: q.data?.filter((s) => s.searchable).length ?? 0,
-    creds: q.data?.filter((s) => s.mode === 'search-api' && !s.configured).length ?? 0,
-    external: q.data?.filter((s) => s.mode === 'external').length ?? 0,
-  };
+  const [results, setResults] = useState<Record<string, SourceTestResult>>({});
+  const [testing, setTesting] = useState<string | null>(null);
+
+  const testOne = useMutation({
+    mutationFn: async (key: string) => (await api.post<{ result: SourceTestResult }>(`/sources/${key}/test`)).data.result,
+    onMutate: (key) => setTesting(key),
+    onSuccess: (r) => {
+      setResults((prev) => ({ ...prev, [r.key]: r }));
+      if (r.error) toast.error(`${r.name}: ${r.error}`);
+      else toast.success(`${r.name}: ${r.count} listing${r.count === 1 ? '' : 's'} in ${(r.durationMs / 1000).toFixed(1)}s`);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+    onSettled: () => {
+      setTesting(null);
+      qc.invalidateQueries({ queryKey: ['sources'] });
+    },
+  });
+
+  const testAll = useMutation({
+    mutationFn: async () => (await api.post<{ results: SourceTestResult[] }>('/sources/test', undefined, { timeout: 180_000 })).data.results,
+    onSuccess: (rs) => {
+      setResults(Object.fromEntries(rs.map((r) => [r.key, r])));
+      const ok = rs.filter((r) => r.status === 'searchable').length;
+      const tried = rs.filter((r) => r.status !== 'needs_key').length;
+      toast.success(`Tested ${tried} source${tried === 1 ? '' : 's'}: ${ok} returned listings.`);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['sources'] }),
+  });
+
+  const counts = Object.fromEntries(ORDER.map((s) => [s, q.data?.filter((x) => x.status === s).length ?? 0])) as Record<SourceStatus, number>;
+  const sorted = [...(q.data ?? [])].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
+
   return (
     <div>
-      <PageHeader title="Job sources" description="How each platform is accessed. We only use official APIs, public feeds and permitted search providers, and never bypass logins or anti-bot protection." />
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <Card className="p-4"><p className="text-[13px] text-zinc-500">Searched directly</p><p className="mt-1 text-2xl font-semibold tabular-nums">{counts.direct}</p></Card>
-        <Card className="p-4"><p className="text-[13px] text-zinc-500">Need API credentials</p><p className="mt-1 text-2xl font-semibold tabular-nums">{counts.creds}</p></Card>
-        <Card className="p-4"><p className="text-[13px] text-zinc-500">External search only</p><p className="mt-1 text-2xl font-semibold tabular-nums">{counts.external}</p></Card>
-      </div>
-      {q.isLoading && <Skeleton className="h-96" />}
-      <div className="grid gap-4 md:grid-cols-2">
-        {q.data?.map((s) => (
-          <Card key={s.key} className="flex flex-col p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <a href={s.homepage} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-zinc-900 hover:text-brand-700">
-                  {s.name} <ExternalLink className="size-3.5 text-zinc-400" />
-                </a>
-                <p className="mt-0.5 text-xs text-zinc-500">{s.regions.join(' · ')}</p>
-              </div>
-              <Badge tone={MODE[s.mode].tone}>{MODE[s.mode].label}</Badge>
-            </div>
-            <p className="mt-3 text-sm text-zinc-700">{s.description}</p>
-            <p className="mt-2 text-[13px] text-zinc-500">{s.accessNotes}</p>
-            <div className="mt-auto pt-4 text-[13px]">
-              {s.mode === 'external' ? (
-                <p className="flex items-center gap-1.5 text-zinc-500"><Link2 className="size-4" /> Search links are shown after each search.</p>
-              ) : !s.configured ? (
-                <p className="flex items-center gap-1.5 text-amber-700"><KeyRound className="size-4" /> Add {s.requiresCredentials.join(' and ')} to server/.env to enable.</p>
-              ) : s.lastStatus === 'ok' ? (
-                <p className="flex items-center gap-1.5 text-emerald-700"><CheckCircle2 className="size-4" /> Working · last run {timeAgo(s.lastRunAt)} · {s.lastCount} listings</p>
-              ) : s.lastStatus === 'error' ? (
-                <p className="flex items-start gap-1.5 text-red-600"><XCircle className="mt-0.5 size-4 shrink-0" /> Last run failed {timeAgo(s.lastRunAt)}: {s.lastError}</p>
-              ) : (
-                <p className="flex items-center gap-1.5 text-zinc-500"><CheckCircle2 className="size-4" /> Ready · not searched yet</p>
-              )}
-            </div>
+      <PageHeader
+        title="Job sources"
+        description="Which websites return real listings right now. We only use official APIs, public feeds and permitted search providers, and never bypass logins or anti-bot protection."
+        actions={
+          <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} onClick={() => testAll.mutate()}>
+            {testAll.isPending ? 'Testing sources…' : 'Refresh sources'}
+          </Button>
+        }
+      />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {ORDER.map((s) => (
+          <Card key={s} className="p-3.5">
+            <p className="text-xs text-zinc-500">{SOURCE_STATUS[s].label}</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">{counts[s]}</p>
           </Card>
         ))}
       </div>
+
+      {q.isLoading && <Skeleton className="h-96" />}
+      {q.data && (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">Source</th>
+                  <th className="px-4 py-2.5 font-medium">Integration status</th>
+                  <th className="px-4 py-2.5 font-medium">Last successful search</th>
+                  <th className="px-4 py-2.5 font-medium">Results</th>
+                  <th className="px-4 py-2.5 font-medium sr-only">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {sorted.map((s) => {
+                  const r = results[s.key];
+                  const canTest = s.mode !== 'external' && s.status !== 'needs_key';
+                  return (
+                    <tr key={s.key} className="align-top">
+                      <td className="px-4 py-3">
+                        <a href={s.homepage} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:text-brand-700">
+                          {s.name} <ExternalLink className="size-3 text-zinc-400" />
+                        </a>
+                        <p className="mt-0.5 text-xs text-zinc-500">{s.method} · {s.regions.join(', ')}</p>
+                        <p className="mt-1 max-w-md text-xs text-zinc-500">{s.accessNotes}</p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <SourceStatusBadge status={s.status} />
+                        <p className={`mt-1 max-w-xs text-xs ${s.status === 'error' || s.status === 'unavailable' ? 'text-red-600' : s.status === 'needs_key' ? 'text-amber-700' : 'text-zinc-500'}`}>
+                          {s.status === 'needs_key' ? (
+                            <span className="inline-flex items-start gap-1"><KeyRound className="mt-0.5 size-3 shrink-0" /> Needs {s.missingCredentials.join(' and ')} in server/.env</span>
+                          ) : (
+                            s.statusNote
+                          )}
+                        </p>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-zinc-700">
+                        {s.mode === 'external' ? <span className="text-zinc-400">Not queried</span> : s.lastResultsAt ? timeAgo(s.lastResultsAt) : <span className="text-zinc-400">Never</span>}
+                        {s.lastRunAt && s.mode !== 'external' && (
+                          <p className="text-xs text-zinc-400">checked {timeAgo(s.lastRunAt)}{s.lastTrigger === 'test' ? ' (test)' : ''}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-zinc-700">
+                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
+                        {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
+                        {r?.samples.length ? (
+                          <ul className="mt-1 max-w-[220px] space-y-0.5 text-xs text-zinc-500">
+                            {r.samples.map((x) => (
+                              <li key={x.applyUrl} className="truncate">
+                                <a href={x.applyUrl} target="_blank" rel="noopener noreferrer" className="hover:text-brand-700 hover:underline">{x.title}</a> · {x.company}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {canTest && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon={<PlugZap className="size-3.5" />}
+                            loading={testing === s.key}
+                            disabled={testAll.isPending || (testing !== null && testing !== s.key)}
+                            onClick={() => testOne.mutate(s.key)}
+                          >
+                            Test connection
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+      <p className="mt-4 text-xs text-zinc-500">
+        "Test connection" sends one real request with a broad internship query ("Software Engineer Intern") and records the result. A source is only marked Searchable after it has
+        returned real listings. Provider responses are cached for 1–6 hours to respect rate limits.
+      </p>
     </div>
   );
 }

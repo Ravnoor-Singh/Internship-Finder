@@ -111,6 +111,73 @@ describe('source adapters (mocked responses)', () => {
     });
   });
 
+  it('Company boards read Greenhouse, Lever and Ashby and keep only internships and new-grad roles', async () => {
+    const { companyboards, parseBoards } = await import('../src/integrations/sources/companyboards.js');
+    const before = env.COMPANY_BOARDS;
+    env.COMPANY_BOARDS = 'greenhouse:acme, lever:beta, ashby:gamma, bogus:entry, greenhouse:acme';
+    try {
+      expect(parseBoards(env.COMPANY_BOARDS)).toEqual([
+        { ats: 'greenhouse', token: 'acme' },
+        { ats: 'lever', token: 'beta' },
+        { ats: 'ashby', token: 'gamma' },
+      ]);
+      const recent = new Date(Date.now() - 2 * 86400e3).toISOString();
+      const http = fakeHttp({
+        // More specific routes first: fakeHttp matches the first key contained in the URL.
+        'greenhouse.io/v1/boards/acme/jobs/101': { id: 101, content: '&lt;p&gt;Build React and Node.js features.&lt;/p&gt;' },
+        'greenhouse.io/v1/boards/acme/jobs': {
+          jobs: [
+            { id: 101, title: 'Software Engineering Intern, Summer 2027', absolute_url: 'https://acme.com/careers?gh_jid=101', location: { name: 'Bengaluru, India' }, first_published: recent, company_name: 'Acme', departments: [{ name: 'Engineering' }] },
+            { id: 102, title: 'Senior Backend Engineer', absolute_url: 'https://acme.com/careers?gh_jid=102', location: { name: 'Remote' }, first_published: recent },
+            { id: 103, title: 'Internationalisation Program Manager', absolute_url: 'https://acme.com/careers?gh_jid=103', location: { name: 'Berlin' }, first_published: recent },
+          ],
+        },
+        'api.lever.co/v0/postings/beta': [
+          { id: 'l1', text: 'Data Analyst Intern', hostedUrl: 'https://jobs.lever.co/beta/l1', applyUrl: 'https://jobs.lever.co/beta/l1/apply', createdAt: Date.now() - 86400e3, categories: { location: 'Remote - Europe', commitment: 'Internship', team: 'Data' }, workplaceType: 'remote', descriptionPlain: 'SQL and Python.', salaryRange: { min: 2000, max: 2500, currency: 'EUR', interval: 'per-month-salary' } },
+          { id: 'l2', text: 'Account Executive', hostedUrl: 'https://jobs.lever.co/beta/l2', createdAt: Date.now(), categories: { commitment: 'Full-time' } },
+        ],
+        'api.ashbyhq.com/posting-api/job-board/gamma': {
+          jobs: [
+            { id: 'a1', title: 'New Grad Software Engineer', location: 'New York, NY', workplaceType: 'OnSite', employmentType: 'FullTime', descriptionPlain: 'TypeScript, React.', publishedAt: recent, jobUrl: 'https://jobs.ashbyhq.com/gamma/a1', applyUrl: 'https://jobs.ashbyhq.com/gamma/a1/application' },
+            { id: 'a2', title: 'Staff Engineer', location: 'Remote', isRemote: true, publishedAt: recent, jobUrl: 'https://jobs.ashbyhq.com/gamma/a2' },
+          ],
+        },
+      });
+      const jobs = await companyboards.search!(q, { http });
+      expect(jobs.map((j) => j.title).sort()).toEqual(['Data Analyst Intern', 'New Grad Software Engineer', 'Software Engineering Intern, Summer 2027']);
+      const gh = jobs.find((j) => j.externalId === 'greenhouse:acme:101')!;
+      expect(gh).toMatchObject({ company: 'Acme', isInternship: true, countries: ['India'], applyUrl: 'https://acme.com/careers?gh_jid=101' });
+      expect(gh.description).toBe('Build React and Node.js features.');
+      const lv = jobs.find((j) => j.externalId === 'lever:beta:l1')!;
+      expect(lv).toMatchObject({ workMode: 'remote', applyUrl: 'https://jobs.lever.co/beta/l1/apply', sourceUrl: 'https://jobs.lever.co/beta/l1' });
+      expect(lv.stipend).toMatchObject({ min: 2000, max: 2500, currency: 'EUR', period: 'month', disclosed: true });
+      const ab = jobs.find((j) => j.externalId === 'ashby:gamma:a1')!;
+      expect(ab).toMatchObject({ isInternship: false, experienceLevel: 'entry', workMode: 'onsite', applyUrl: 'https://jobs.ashbyhq.com/gamma/a1/application' });
+      expect(http.calls.some((u) => u.includes('/jobs/102'))).toBe(false); // details only for kept roles
+    } finally {
+      env.COMPANY_BOARDS = before;
+    }
+  });
+
+  it('Company boards survive one broken board but fail clearly when all do', async () => {
+    const { companyboards } = await import('../src/integrations/sources/companyboards.js');
+    const before = env.COMPANY_BOARDS;
+    try {
+      env.COMPANY_BOARDS = 'lever:ok,lever:gone';
+      const partial = await companyboards.search!(q, {
+        http: fakeHttp({
+          'postings/gone': new Error('HTTP 404 from api.lever.co'),
+          'postings/ok': [{ id: 'x', text: 'Software Engineer Intern', hostedUrl: 'https://jobs.lever.co/ok/x', createdAt: Date.now(), categories: { location: 'Remote' } }],
+        }),
+      });
+      expect(partial).toHaveLength(1);
+      env.COMPANY_BOARDS = 'lever:gone';
+      await expect(companyboards.search!(q, { http: fakeHttp({ 'postings/gone': new Error('HTTP 404') }) })).rejects.toThrow(/All 1 company boards failed/);
+    } finally {
+      env.COMPANY_BOARDS = before;
+    }
+  });
+
   it('credentialed adapters report missing keys', () => {
     expect(googlejobs.isConfigured()).toBe(false);
     expect(adzuna.requiresCredentials).toEqual(['ADZUNA_APP_ID', 'ADZUNA_APP_KEY']);
