@@ -141,6 +141,7 @@ export const matchQuerySchema = z.object({
 });
 
 export const idParam = z.object({ id: objectId });
+export const sourceKeyParam = z.object({ key: z.string().regex(/^[a-z0-9-]{2,40}$/, 'Unknown source') });
 export const jobIdParam = z.object({ jobId: objectId });
 
 export const importPreviewSchema = z.object({ url: z.url({ protocol: /^https?$/ }).max(2000) });

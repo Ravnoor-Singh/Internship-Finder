@@ -57,6 +57,8 @@ api.get('/preferences', prefs.getPreferences);
 api.put('/preferences', validate(s.preferencesSchema), prefs.savePreferences);
 
 api.get('/sources', search.listSources);
+api.post('/sources/test', searchLimiter, search.testAllSources);
+api.post('/sources/:key/test', searchLimiter, validate(s.sourceKeyParam, 'params'), search.testSourceConnection);
 api.post('/searches', searchLimiter, validate(s.startSearchSchema), search.createSearch);
 api.get('/searches', search.listSearches);
 api.get('/searches/:id', validate(s.idParam, 'params'), search.getSearch);

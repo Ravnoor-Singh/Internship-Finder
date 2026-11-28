@@ -1,6 +1,6 @@
 import { matchWeights, RELEVANT_THRESHOLD, type MatchWeights } from '../config/matching.js';
 import { acceptsCountry, countryInEurope } from '../utils/geo.js';
-import { monthlyAmount, type Period } from '../utils/jobParse.js';
+import { looksLikeInternship, monthlyAmount, type Period } from '../utils/jobParse.js';
 import { normalizeForKey, tokenize, uniq } from '../utils/text.js';
 import { convertSync } from './fxService.js';
 import { coreOfRole } from './queryBuilder.js';
@@ -289,6 +289,26 @@ function scoreType(job: MatchableJob, prefs: MatchPreferences) {
   return { score: 0.2, note: `A ${type} role, not one of your selected types.` };
 }
 
+/** Returns why a non-internship role is outside the user's chosen levels/types, or null when it fits. */
+export function internshipFocusGate(job: MatchableJob, prefs: MatchPreferences): string | null {
+  if (job.isInternship || looksLikeInternship(job.title)) return null;
+  const levels = new Set(prefs.experienceLevels.length ? prefs.experienceLevels : ['internship', 'entry']);
+  const types = new Set(prefs.internshipTypes.length ? prefs.internshipTypes : ['internship']);
+  const wantsMid = levels.has('mid');
+  const level = job.experienceLevel ?? 'unknown';
+  if (level === 'senior' && !wantsMid) return 'Senior role – hidden because you are looking for internship or entry-level roles.';
+  if (level === 'mid' && !wantsMid) return 'Mid-level role – hidden because you did not select mid-level experience.';
+  const years = Number(job.experienceText?.match(/(\d+)/)?.[1] ?? 0);
+  if (years >= 3 && !wantsMid) return `Asks for ${job.experienceText} – hidden because you are looking for internship or entry-level roles.`;
+  if (level === 'entry' && (levels.has('entry') || levels.has('junior'))) return null;
+  const type = job.employmentType ?? 'unknown';
+  if (type !== 'unknown' && type !== 'internship' && types.has(type)) return null;
+  if (types.size === 1 && types.has('internship')) {
+    return `Not an internship${type !== 'unknown' ? ` (${type})` : ''} – hidden because you selected internships only. Add other employment types in Preferences to include it.`;
+  }
+  return null;
+}
+
 export function matchJob(job: MatchableJob, profile: MatchProfile, prefs: MatchPreferences, weights: MatchWeights = matchWeights): MatchResult {
   const issues: string[] = [];
   const reasons: string[] = [];
@@ -357,6 +377,15 @@ export function matchJob(job: MatchableJob, profile: MatchProfile, prefs: MatchP
     experience: { score: exp.score, weight: weights.experience, note: exp.note },
     type: { score: type.score, weight: weights.type, note: type.note },
   };
+  // Internship focus: senior, mid-level and full-time roles are hidden unless
+  // the user explicitly chose those experience levels or employment types.
+  // They stay visible under "All" with the reason shown.
+  const focus = internshipFocusGate(job, prefs);
+  if (focus) {
+    hard.v = true;
+    issues.push(focus);
+  }
+
   let score = 0;
   for (const c of Object.values(breakdown)) score += c.score * c.weight;
   // Seniority is an eligibility gate, not just one factor: a senior role is a

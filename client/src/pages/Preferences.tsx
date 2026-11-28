@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, Save, Search, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import type { Preferences as Prefs, SourceInfo } from '../lib/types';
-import { COUNTRY_OPTIONS, CURRENCIES, ROLE_SUGGESTIONS, SKILL_SUGGESTIONS, formatDateTime } from '../lib/format';
-import { Badge, Button, Card, ChoiceChips, Field, Input, PageHeader, SectionTitle, Select, Skeleton, TagInput, Toggle } from '../components/ui';
+import { COUNTRY_OPTIONS, CURRENCIES, ROLE_SUGGESTIONS, SKILL_SUGGESTIONS, formatDateTime, timeAgo } from '../lib/format';
+import { SourceStatusBadge } from '../components/SourceStatus';
+import { Button, Card, ChoiceChips, Field, Input, PageHeader, SectionTitle, Select, Skeleton, TagInput, Toggle } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -205,27 +206,81 @@ export default function Preferences() {
         </Card>
 
         <Card className="p-5">
-          <SectionTitle title="Sources to search" description="Leave all unselected to search every available source." />
+          <SectionTitle
+            title="Sources to search"
+            description={
+              p.sources.length
+                ? `${p.sources.length} selected. Only these are searched.`
+                : 'None selected, so every available source is searched.'
+            }
+            right={
+              sources.data && (
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => set('sources', sources.data!.filter((s) => s.status !== 'needs_key').map((s) => s.key))}
+                  >
+                    Select all available
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={!p.sources.length} onClick={() => set('sources', [])}>
+                    Clear
+                  </Button>
+                </div>
+              )
+            }
+          />
           {sources.isLoading ? (
             <Skeleton className="h-20" />
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {sources.data?.map((s) => {
-                const on = p.sources.includes(s.key);
-                return (
-                  <label key={s.key} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-zinc-200 p-3 hover:bg-zinc-50">
-                    <input type="checkbox" className="mt-0.5 accent-brand-600" checked={on} onChange={() => set('sources', on ? p.sources.filter((k) => k !== s.key) : [...p.sources, s.key])} />
-                    <span className="min-w-0">
-                      <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-zinc-800">
-                        {s.name}
-                        {s.mode === 'external' ? <Badge tone="neutral">Links only</Badge> : !s.configured ? <Badge tone="amber">Needs API key</Badge> : <Badge tone="green">Searchable</Badge>}
+            <>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {sources.data?.map((s) => {
+                  const on = p.sources.includes(s.key);
+                  const locked = s.status === 'needs_key';
+                  return (
+                    <label
+                      key={s.key}
+                      className={`flex items-start gap-2.5 rounded-lg border p-3 ${locked ? 'cursor-not-allowed border-zinc-200 bg-zinc-50/80' : 'cursor-pointer border-zinc-200 hover:bg-zinc-50'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 accent-brand-600"
+                        disabled={locked}
+                        checked={on && !locked}
+                        onChange={() => set('sources', on ? p.sources.filter((k) => k !== s.key) : [...p.sources, s.key])}
+                      />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-zinc-800">
+                          {s.name}
+                          <SourceStatusBadge status={s.status} />
+                        </span>
+                        <span className="mt-0.5 block text-xs text-zinc-500">
+                          {s.regions.join(', ')} · {s.method}
+                        </span>
+                        {s.status === 'needs_key' ? (
+                          <span className="mt-1 block text-xs text-amber-700">Needs {s.missingCredentials.join(' and ')} in server/.env.</span>
+                        ) : s.status === 'external' ? (
+                          <span className="mt-1 block text-xs text-zinc-500">Adds search links after each search. Listings are not imported.</span>
+                        ) : s.status === 'error' || s.status === 'unavailable' ? (
+                          <span className="mt-1 block text-xs text-red-600">{s.lastError ?? s.statusNote}</span>
+                        ) : (
+                          <span className="mt-1 block text-xs text-zinc-500">
+                            {s.lastResultsAt ? `Last returned listings ${timeAgo(s.lastResultsAt)}` : 'Not verified yet'}
+                          </span>
+                        )}
                       </span>
-                      <span className="block text-xs text-zinc-500">{s.regions.join(', ')}</span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="mt-3 text-xs text-zinc-500">
+                <span className="font-medium text-zinc-700">External search</span> sites do not allow automated access, so they only add ready-made search links to your results.{' '}
+                <span className="font-medium text-zinc-700">Needs API key</span> sources are skipped until the key is added on the server.{' '}
+                <Link to="/sources" className="font-medium text-brand-700 hover:underline">Check source health</Link>
+              </p>
+            </>
           )}
         </Card>
 

@@ -37,8 +37,9 @@ export const googlejobs: SourceAdapter = {
   homepage: 'https://serpapi.com/google-jobs-api',
   mode: 'search-api',
   description: 'Searches Google Jobs through SerpAPI, which surfaces listings from LinkedIn, Indeed, Glassdoor, Naukri, company career sites and more.',
-  accessNotes: 'Permitted search provider. Requires SEARCH_API_KEY (SerpAPI). Each result keeps the original apply links Google returns.',
-  requiresCredentials: ['SEARCH_API_KEY'],
+  accessNotes: 'Permitted search provider. Requires SERPAPI_API_KEY (SEARCH_API_KEY also works). Each result keeps the original apply links Google returns.',
+  requiresCredentials: ['SERPAPI_API_KEY'],
+  missingCredentials: () => (env.SEARCH_API_KEY ? [] : ['SERPAPI_API_KEY (or SEARCH_API_KEY)']),
   regions: ['Worldwide'],
   isConfigured: () => Boolean(env.SEARCH_API_KEY),
   async search(q, { http }) {

@@ -25,6 +25,7 @@ export const jooble: SourceAdapter = {
   description: 'Worldwide job aggregator API.',
   accessNotes: 'Official REST API. Requires JOOBLE_API_KEY (request one at jooble.org/api/about).',
   requiresCredentials: ['JOOBLE_API_KEY'],
+  missingCredentials: () => (env.JOOBLE_API_KEY ? [] : ['JOOBLE_API_KEY']),
   regions: ['Worldwide'],
   isConfigured: () => Boolean(env.JOOBLE_API_KEY),
   async search(q, { http }) {

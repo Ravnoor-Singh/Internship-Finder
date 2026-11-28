@@ -4,6 +4,10 @@ import { canonicalizeUrl, escapeRegex, isHttpUrl, jaccard, normalizeForKey, summ
 import { extractSkills } from './skills.js';
 import { inferDuration, inferExperienceText } from '../utils/jobParse.js';
 
+/** Phrases that describe the role itself as an internship (not just mentioning internships). */
+export const DESCRIBED_AS_INTERNSHIP =
+  /\b(this|our)\s+(paid\s+|unpaid\s+|remote\s+|summer\s+|winter\s+|\d+[- ]month\s+|full[- ]time\s+|part[- ]time\s+)*(internship|intern position|intern role|co-?op position)\b(?!s)|\binternship (program(me)?|opportunity|position|role)\b|\bduration of (the )?internship\b/i;
+
 export function fingerprintOf(company: string, title: string): string {
   const t = normalizeForKey(title)
     .replace(/\b(remote|hybrid|onsite|on site|summer|winter|spring|fall|20\d\d|m w d|f m d)\b/g, ' ')
@@ -30,9 +34,16 @@ export function normaliseRaw(raw: RawJob, sourceKey: string, sourceName: string)
     workMode: raw.workMode ?? 'unknown',
     remoteScope: raw.remoteScope ?? 'unknown',
     remoteRegions: raw.remoteRegions ?? [],
-    employmentType: raw.employmentType ?? 'unknown',
-    isInternship: Boolean(raw.isInternship),
-    experienceLevel: raw.experienceLevel ?? 'unknown',
+    // Some employers do not put "intern" in the title; the description often says so.
+    ...(() => {
+      const describedAsIntern = !raw.isInternship && raw.experienceLevel !== 'senior' && DESCRIBED_AS_INTERNSHIP.test(description.slice(0, 4000));
+      const isInternship = Boolean(raw.isInternship) || describedAsIntern;
+      return {
+        employmentType: describedAsIntern ? 'internship' : raw.employmentType ?? 'unknown',
+        isInternship,
+        experienceLevel: describedAsIntern ? 'internship' : raw.experienceLevel ?? 'unknown',
+      };
+    })(),
     experienceText: inferExperienceText(description),
     duration: raw.duration || inferDuration(description),
     stipend: raw.stipend ?? { period: 'unknown', disclosed: false, unpaid: false },
