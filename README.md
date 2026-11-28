@@ -94,10 +94,7 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `JWT_EXPIRES_IN` | – | Session length, default `7d` |
 | `FILE_STORAGE_DIR` | – | Private folder for uploaded CVs and generated reports, default `./storage` (inside `server/`) |
 | `MAX_UPLOAD_MB` | – | CV size limit, default `8` |
-| `SERPAPI_API_KEY` | optional | SerpAPI Google Jobs. Covers listings from LinkedIn, Indeed, Glassdoor and many company sites. The older name `SEARCH_API_KEY` also works |
-| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna API (India, UK, US, Germany, Netherlands, France, Singapore, Canada and more). `ADZUNA_API_KEY` is accepted for the key |
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
-| `JOOBLE_API_KEY` | optional | Jooble API (worldwide) |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
 | `AI_API_KEY` / `AI_MODEL` | optional | Anthropic API key. If set, Claude improves CV analysis. Without it, a built-in rule-based analyzer is used |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | optional | Email for password resets and job alerts. If `SMTP_HOST` is empty, reset links are printed to the server console |
@@ -106,9 +103,6 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 
 Where to get keys:
 
-- SerpAPI: <https://serpapi.com/>
-- Adzuna: <https://developer.adzuna.com/>
-- Jooble: <https://jooble.org/api/about>
 - Anthropic: <https://console.anthropic.com/>
 
 `GET /api/health` reports whether AI analysis and email are configured, and which exchange-rate source is in use.
@@ -127,7 +121,7 @@ The app shows each source's **verified** state. It comes from real requests to t
 |---|---|
 | **Searchable** | Returned real listings in a verified request (a search or "Test connection") |
 | **Not tested** | Implemented and ready, but not queried yet, or connected without returning listings yet |
-| **Needs API key** | Implemented, but the server is missing the key named on the card. Skipped until it is added |
+| **Needs API key** | Implemented, but the server is missing a key it needs (no current source needs one; the state is kept for future integrations) |
 | **External search** | No permitted direct access. Opens targeted search links; listings are not imported |
 | **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
 | **Unavailable** | Failed 3 times in a row |
@@ -143,17 +137,7 @@ The **Job sources** page shows a health table (status, last successful search, r
 | **Simplify** | Public `listings.json` in the SimplifyJobs GitHub repos | US/Canada internships and new-grad roles. Active listings only, linking to the employer's page. Cached 6 h |
 | **Remotive** | Official public API | Remote jobs. Cached 6 h (Remotive asks for about 4 requests a day). Listings are delayed 24 h by Remotive |
 | **Remote OK** | Official public JSON API | Remote jobs. Links back to Remote OK as its terms require. Cached 2 h |
-| **Arbeitnow** | Free public job board API | Germany and Europe, including working-student roles. Cached 1 h |
-| **Jobicy** | Official public API | Remote jobs. Credited with a link, and applications go to the original job URL. Cached 2 h |
 | **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Groww and more, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
-
-### Searched when you add a key
-
-| Source | Key(s) | Notes |
-|---|---|---|
-| **Google Jobs (SerpAPI)** | `SERPAPI_API_KEY` | A permitted search provider. Brings in LinkedIn, Indeed, Glassdoor and company career sites, and keeps the original apply links (it records "via LinkedIn" and so on) |
-| **Adzuna** | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Only advertised salaries are used. Adzuna's own estimates are ignored |
-| **Jooble** | `JOOBLE_API_KEY` | Worldwide aggregator |
 
 ### External search (links only)
 
@@ -166,16 +150,16 @@ These platforms offer no public API or feed, and their terms don't allow automat
 | Welcome to the Jungle | Search filtered to internships |
 | Wellfound | Needs a Wellfound login. Also a Google `site:` search. Many Wellfound startups are reachable through **Company career boards** |
 | Y Combinator – Work at a Startup | Needs a login. YC's public job board is linked too. Many YC companies hire through Ashby, Lever or Greenhouse, so add them to `COMPANY_BOARDS` |
-| LinkedIn Jobs | Also covered by Google Jobs when `SERPAPI_API_KEY` is set |
-| Indeed | The Indeed Publisher API is closed to new developers. Also covered by Google Jobs |
-| Glassdoor | Also covered by Google Jobs |
+| LinkedIn Jobs | Search link per role and country |
+| Indeed | The Indeed Publisher API is closed to new developers. Search link per role and country |
+| Glassdoor | Search link per role |
 | Startup.jobs | Search link |
 | Handshake | Needs a university account |
 | AICTE Internship Portal | Needs a student login |
 
 ### Adding a source
 
-Write a module that implements `SourceAdapter` (see `server/src/integrations/sources/types.ts`). It needs a `key`, `name`, `mode` (`api`, `feed`, `search-api` or `external`), `accessNotes`, `isConfigured()`, and either `search()` (returns `RawJob[]`) or `externalLinks()`. Add it to the `ADAPTERS` list in `sources/index.ts`. Nothing else needs to change: deduplication, matching, the dashboard and reports all pick it up.
+Write a module that implements `SourceAdapter` (see `server/src/integrations/sources/types.ts`). It needs a `key`, `name`, `mode` (`api`, `feed` or `external`), `accessNotes`, `isConfigured()`, and either `search()` (returns `RawJob[]`) or `externalLinks()`. Add it to the `ADAPTERS` list in `sources/index.ts`. Nothing else needs to change: deduplication, matching, the dashboard and reports all pick it up.
 
 ---
 
@@ -354,8 +338,8 @@ Make sure `FILE_STORAGE_DIR` points to persistent, private storage. It holds upl
 
 ## Known limitations
 
-- **Major platforms are search links only.** Internshala, HiringCafe, Welcome to the Jungle, Wellfound, Work at a Startup, LinkedIn, Indeed, Glassdoor, Startup.jobs, Handshake and AICTE offer no permitted automated access, so their listings only enter the app through Google Jobs (with a SerpAPI key, for the platforms Google indexes) or through manual import.
-- **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK, We Work Remotely and Jobicy are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add Adzuna, Jooble or SerpAPI keys, or add Indian companies to `COMPANY_BOARDS`.
+- **Major platforms are search links only.** Internshala, HiringCafe, Welcome to the Jungle, Wellfound, Work at a Startup, LinkedIn, Indeed, Glassdoor, Startup.jobs, Handshake and AICTE offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**).
+- **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
 - **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
 - **Provider formats can change.** Adapters are tested against recorded responses. Run `npm run test:live` now and then to catch changes.
 - **Remotive listings are delayed by 24 hours** by Remotive itself.

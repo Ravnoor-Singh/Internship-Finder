@@ -3,7 +3,7 @@ import { ArrowRight, BadgeCheck, FileDown, FileText, Gauge, Globe2, Layers, Shie
 import { Logo } from '../components/layout/Logo';
 import { useAuth } from '../hooks/useAuth';
 
-const SOURCES = ['Internshala', 'Himalayas', 'We Work Remotely', 'Simplify', 'Remotive', 'Remote OK', 'Arbeitnow', 'Jobicy', 'Wellfound', 'Y Combinator', 'Welcome to the Jungle', 'HiringCafe', 'LinkedIn', 'Indeed'];
+const SOURCES = ['Internshala', 'Himalayas', 'We Work Remotely', 'Simplify', 'Remotive', 'Remote OK', 'Company career pages', 'Wellfound', 'Y Combinator', 'Welcome to the Jungle', 'HiringCafe', 'LinkedIn', 'Indeed'];
 
 const STEPS = [
   { icon: FileText, title: 'Upload your CV', text: 'PDF, DOC or DOCX. We pull out your skills, education, projects and experience. You can edit anything.' },

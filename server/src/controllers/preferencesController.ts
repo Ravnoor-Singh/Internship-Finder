@@ -6,10 +6,12 @@ import { computeNextRun } from '../services/scheduler.js';
 import { rescoreAllForUser } from '../services/searchService.js';
 import { canonicalSkill } from '../services/skills.js';
 import { uniq } from '../utils/text.js';
+import { activeSourceKeys } from '../integrations/sources/index.js';
 
 export async function getPreferences(req: Request, res: Response) {
-  const prefs = await getOrCreatePreferences(currentUser(req).oid);
-  res.json({ preferences: prefs.toObject() });
+  const prefs = (await getOrCreatePreferences(currentUser(req).oid)).toObject();
+  // A saved selection may name sources that were removed; show only the ones that still exist.
+  res.json({ preferences: { ...prefs, sources: activeSourceKeys(prefs.sources) } });
 }
 
 export async function savePreferences(req: Request, res: Response) {

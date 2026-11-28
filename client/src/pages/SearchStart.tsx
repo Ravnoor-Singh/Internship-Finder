@@ -39,7 +39,6 @@ export default function SearchStart() {
   const running = history.data?.items.find((h) => h.status === 'running');
   const groups: { title: string; desc: string; mode: SourceInfo['mode'][] }[] = [
     { title: 'Searched directly', desc: 'Official APIs and public feeds, including company career boards. Results appear in your dashboard.', mode: ['api', 'feed'] },
-    { title: 'Search providers (API key needed)', desc: 'Cover LinkedIn, Indeed, Glassdoor and more once a key is added in server/.env.', mode: ['search-api'] },
     { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself; their listings are not imported into your dashboard.', mode: ['external'] },
   ];
 

@@ -3,12 +3,7 @@ import { remotive } from './remotive.js';
 import { remoteok } from './remoteok.js';
 import { himalayas } from './himalayas.js';
 import { weworkremotely } from './weworkremotely.js';
-import { arbeitnow } from './arbeitnow.js';
-import { jobicy } from './jobicy.js';
 import { simplify } from './simplify.js';
-import { googlejobs } from './googlejobs.js';
-import { adzuna } from './adzuna.js';
-import { jooble } from './jooble.js';
 import { companyboards } from './companyboards.js';
 import { externalSources } from './external.js';
 
@@ -23,11 +18,6 @@ export const ADAPTERS: SourceAdapter[] = [
   companyboards,
   remotive,
   remoteok,
-  arbeitnow,
-  jobicy,
-  googlejobs,
-  adzuna,
-  jooble,
   ...externalSources,
 ];
 
@@ -35,8 +25,26 @@ export function getAdapter(key: string): SourceAdapter | undefined {
   return ADAPTERS.find((a) => a.key === key);
 }
 
+/**
+ * Display names for sources that were removed from the app. Jobs and search
+ * history saved before the removal keep their source reference, so they still
+ * show a readable name; these keys are never searched again.
+ */
+const RETIRED_SOURCE_NAMES: Record<string, string> = {
+  arbeitnow: 'Arbeitnow',
+  jobicy: 'Jobicy',
+  googlejobs: 'Google Jobs (SerpAPI)',
+  adzuna: 'Adzuna',
+  jooble: 'Jooble',
+};
+
 export function sourceName(key: string): string {
-  return getAdapter(key)?.name ?? key;
+  return getAdapter(key)?.name ?? RETIRED_SOURCE_NAMES[key] ?? key;
+}
+
+/** Keeps only keys of sources that exist today (drops removed or unknown ones). */
+export function activeSourceKeys(keys: string[] | undefined | null): string[] {
+  return (keys ?? []).filter((k) => Boolean(getAdapter(k)));
 }
 
 export type { SourceAdapter, RawJob, SearchQuery } from './types.js';

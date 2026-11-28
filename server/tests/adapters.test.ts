@@ -3,17 +3,12 @@
  * field mapping and filtering only – they are not real search results.
  * Live checks against the real APIs are in scripts/live-sources.ts.
  */
-import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { remotive } from '../src/integrations/sources/remotive.js';
 import { remoteok } from '../src/integrations/sources/remoteok.js';
 import { himalayas } from '../src/integrations/sources/himalayas.js';
 import { weworkremotely } from '../src/integrations/sources/weworkremotely.js';
-import { arbeitnow } from '../src/integrations/sources/arbeitnow.js';
-import { jobicy } from '../src/integrations/sources/jobicy.js';
 import { simplify } from '../src/integrations/sources/simplify.js';
-import { googlejobs } from '../src/integrations/sources/googlejobs.js';
-import { adzuna } from '../src/integrations/sources/adzuna.js';
-import { jooble } from '../src/integrations/sources/jooble.js';
 import { externalSources } from '../src/integrations/sources/external.js';
 import { ADAPTERS } from '../src/integrations/sources/index.js';
 import { buildSearchQuery } from '../src/services/queryBuilder.js';
@@ -70,45 +65,10 @@ describe('source adapters (mocked responses)', () => {
     expect(jobs[0]).toMatchObject({ company: 'Initech', title: 'Backend Developer (Node.js)', remoteScope: 'worldwide' });
   });
 
-  it('Arbeitnow detects working-student roles in Germany', async () => {
-    const jobs = await arbeitnow.search!(q, { http: fakeHttp({ 'arbeitnow.com/api/job-board-api': fx.arbeitnowFixture }) });
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ isInternship: true, countries: ['Germany'], workMode: 'onsite' });
-  });
-
-  it('Jobicy maps annual salary', async () => {
-    const jobs = await jobicy.search!(q, { http: fakeHttp({ 'jobicy.com/api/jobs': fx.jobicyFixture }) });
-    expect(jobs[0]).toMatchObject({ title: 'Frontend Developer', experienceLevel: 'entry' });
-    expect(jobs[0].stipend).toMatchObject({ currency: 'EUR', period: 'year', min: 20000 });
-  });
-
   it('Simplify keeps only active listings with employer links', async () => {
     const jobs = await simplify.search!(q, { http: fakeHttp({ 'raw.githubusercontent.com': fx.simplifyFixture }) });
     expect(jobs.every((j) => j.applyUrl === 'https://stripe.com/jobs/listing/software-engineer-intern/123')).toBe(true);
     expect(jobs[0]).toMatchObject({ company: 'Stripe', workMode: 'remote', countries: ['United States'] });
-  });
-
-  describe('credentialed providers', () => {
-    const saved = { ...env };
-    beforeAll(() => Object.assign(env, { SEARCH_API_KEY: 'k', ADZUNA_APP_ID: 'i', ADZUNA_APP_KEY: 'k', JOOBLE_API_KEY: 'k' }));
-    afterAll(() => Object.assign(env, saved));
-
-    it('Google Jobs (SerpAPI) prefers the employer apply link and records "via"', async () => {
-      const http = fakeHttp({ 'serpapi.com/search.json': fx.serpFixture });
-      const jobs = await googlejobs.search!(q, { http });
-      expect(jobs[0]).toMatchObject({ applyUrl: 'https://brightlabs.example/careers/mern-intern', via: 'LinkedIn', isInternship: true, countries: ['India'] });
-      expect(jobs[0].stipend).toMatchObject({ currency: 'INR', min: 15000, period: 'month' });
-      expect(http.calls[0]).toContain('engine=google_jobs');
-    });
-    it('Adzuna uses advertised salaries only', async () => {
-      const jobs = await adzuna.search!({ ...q, countries: ['United Kingdom'] }, { http: fakeHttp({ 'api.adzuna.com': fx.adzunaFixture }) });
-      expect(jobs[0]).toMatchObject({ company: 'Tyrell', countries: ['United Kingdom'] });
-      expect(jobs[0].stipend).toMatchObject({ currency: 'GBP', period: 'year', min: 28000 });
-    });
-    it('Jooble maps results', async () => {
-      const jobs = await jooble.search!(q, { http: fakeHttp({ 'jooble.org/api': fx.joobleFixture }) });
-      expect(jobs[0]).toMatchObject({ company: 'Wayne Tech', isInternship: true, via: 'naukri.com' });
-    });
   });
 
   it('Company boards read Greenhouse, Lever and Ashby and keep only internships and new-grad roles', async () => {
@@ -178,9 +138,15 @@ describe('source adapters (mocked responses)', () => {
     }
   });
 
-  it('credentialed adapters report missing keys', () => {
-    expect(googlejobs.isConfigured()).toBe(false);
-    expect(adzuna.requiresCredentials).toEqual(['ADZUNA_APP_ID', 'ADZUNA_APP_KEY']);
+  it('the removed sources are gone from the registry', async () => {
+    const { activeSourceKeys, sourceName } = await import('../src/integrations/sources/index.js');
+    const removed = ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble'];
+    const keys = ADAPTERS.map((x) => x.key);
+    for (const k of removed) expect(keys).not.toContain(k);
+    expect(activeSourceKeys([...removed, 'himalayas', 'internshala'])).toEqual(['himalayas', 'internshala']);
+    // Old jobs that still reference them keep a readable name.
+    expect(sourceName('jobicy')).toBe('Jobicy');
+    expect(ADAPTERS.some((x) => x.requiresCredentials?.length)).toBe(false);
   });
 
   it('external-only platforms build real search links', () => {
@@ -198,6 +164,6 @@ describe('source adapters (mocked responses)', () => {
   it('every adapter has a unique key and declares its access mode', () => {
     const keys = ADAPTERS.map((a) => a.key);
     expect(new Set(keys).size).toBe(keys.length);
-    for (const a of ADAPTERS) expect(['api', 'feed', 'search-api', 'external']).toContain(a.mode);
+    for (const a of ADAPTERS) expect(['api', 'feed', 'external']).toContain(a.mode);
   });
 });

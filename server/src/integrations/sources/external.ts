@@ -101,8 +101,8 @@ export const externalSources: SourceAdapter[] = [
     key: 'linkedin',
     name: 'LinkedIn Jobs',
     homepage: 'https://www.linkedin.com/jobs/',
-    description: 'Largest professional network. Covered automatically by Google Jobs when SEARCH_API_KEY is set.',
-    accessNotes: `${NO_API} LinkedIn listings are also returned by the Google Jobs search provider when configured.`,
+    description: 'Largest professional network.',
+    accessNotes: `${NO_API} Search requires a LinkedIn login for full results.`,
     regions: ['Worldwide'],
     links: (q) =>
       topQueries(q).flatMap((t) =>
@@ -116,7 +116,7 @@ export const externalSources: SourceAdapter[] = [
     key: 'indeed',
     name: 'Indeed',
     homepage: 'https://www.indeed.com/',
-    description: 'Global job board. Covered by Google Jobs / Adzuna / Jooble when configured.',
+    description: 'Global job board.',
     accessNotes: `${NO_API} The Indeed Publisher API is closed to new developers.`,
     regions: ['Worldwide'],
     links: (q) => {
@@ -131,7 +131,7 @@ export const externalSources: SourceAdapter[] = [
     key: 'glassdoor',
     name: 'Glassdoor',
     homepage: 'https://www.glassdoor.com/',
-    description: 'Jobs with company reviews. Covered by Google Jobs when configured.',
+    description: 'Jobs with company reviews.',
     accessNotes: NO_API,
     regions: ['Worldwide'],
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Glassdoor: "${t}"`, url: `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${enc(t)}` })),

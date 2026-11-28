@@ -11,17 +11,8 @@ const schema = z.object({
   JWT_EXPIRES_IN: z.string().default('7d'),
   FILE_STORAGE_DIR: z.string().default('./storage'),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(8),
-  SEARCH_API_PROVIDER: z.enum(['serpapi']).default('serpapi'),
-  SEARCH_API_KEY: z.string().optional().default(''),
-  /** Preferred name for the SerpAPI key; SEARCH_API_KEY still works. */
-  SERPAPI_API_KEY: z.string().optional().default(''),
-  ADZUNA_APP_ID: z.string().optional().default(''),
-  ADZUNA_APP_KEY: z.string().optional().default(''),
-  /** Alias accepted for ADZUNA_APP_KEY. */
-  ADZUNA_API_KEY: z.string().optional().default(''),
   /** Company boards to read, e.g. "greenhouse:stripe,lever:palantir,ashby:ramp". Empty = built-in list. */
   COMPANY_BOARDS: z.string().optional().default(''),
-  JOOBLE_API_KEY: z.string().optional().default(''),
   SIMPLIFY_REPOS: z
     .string()
     .default('SimplifyJobs/Summer2027-Internships@dev,SimplifyJobs/New-Grad-Positions@dev'),
@@ -46,12 +37,6 @@ if (!parsed.success) {
   console.error(`Invalid environment configuration:\n${issues}\nCopy server/.env.example to server/.env and fill it in.`);
   process.exit(1);
 }
-
-// Accept the descriptive key names as aliases, so either spelling works.
-parsed.data.SEARCH_API_KEY = parsed.data.SEARCH_API_KEY.trim() || parsed.data.SERPAPI_API_KEY.trim();
-parsed.data.ADZUNA_APP_KEY = parsed.data.ADZUNA_APP_KEY.trim() || parsed.data.ADZUNA_API_KEY.trim();
-parsed.data.ADZUNA_APP_ID = parsed.data.ADZUNA_APP_ID.trim();
-parsed.data.JOOBLE_API_KEY = parsed.data.JOOBLE_API_KEY.trim();
 
 export const env = parsed.data;
 export const isProd = env.NODE_ENV === 'production';

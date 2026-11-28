@@ -143,7 +143,7 @@ export function parseDate(v: unknown): Date | undefined {
   return d;
 }
 
-/** Turns relative dates like "3 days ago" (Google Jobs) into absolute dates. */
+/** Turns relative dates like "3 days ago" into absolute dates. */
 export function parseRelativeDate(s: string | undefined): Date | undefined {
   if (!s) return undefined;
   const m = s.match(/(\d+)\+?\s*(minute|hour|day|week|month)s?\s*ago/i);

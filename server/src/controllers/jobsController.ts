@@ -13,6 +13,12 @@ import { loadMatchContext } from '../services/userContext.js';
 import { parseLocation } from '../utils/geo.js';
 import { looksLikeInternship, inferExperienceLevel } from '../utils/jobParse.js';
 import { RELEVANT_THRESHOLD } from '../config/matching.js';
+import { getAdapter, sourceName } from '../integrations/sources/index.js';
+
+/** Display name for a source key; jobs saved from a source that was later removed say so. */
+function sourceLabel(key: string): string {
+  return getAdapter(key) ? sourceName(key) : `${sourceName(key)} (removed source)`;
+}
 import type { z } from 'zod';
 import type { matchQuerySchema } from '../validators/schemas.js';
 
@@ -102,7 +108,7 @@ export async function facets(req: Request, res: Response) {
   ]);
   res.json({
     countries: (agg?.countries ?? []).map((c: { _id: string; n: number }) => ({ value: c._id, count: c.n })),
-    sources: (agg?.sources ?? []).map((c: { _id: string; name: string; n: number }) => ({ value: c._id, label: (c.name ?? c._id).split(' · ')[0], count: c.n })),
+    sources: (agg?.sources ?? []).map((c: { _id: string; name: string; n: number }) => ({ value: c._id, label: sourceLabel(c._id), count: c.n })),
     skills: (agg?.skills ?? []).map((c: { _id: string; n: number }) => ({ value: c._id, count: c.n })),
     roles: (agg?.roles ?? []).map((c: { _id: string; n: number }) => ({ value: c._id, count: c.n })),
   });
@@ -177,7 +183,7 @@ export async function dashboard(req: Request, res: Response) {
       { label: '40–59', count: t.b40 },
       { label: '0–39', count: t.b0 },
     ],
-    bySource: bySource.map((s) => ({ key: s._id, name: String(s.name ?? s._id).split(' · ')[0], count: s.n })),
+    bySource: bySource.map((s) => ({ key: s._id, name: sourceLabel(String(s._id)), count: s.n })),
     byWorkMode: byMode.map((m) => ({ mode: m._id, count: m.n })),
     topMissingSkills: missing.map((m) => ({ skill: m._id, count: m.n })),
     topMatches: top,
