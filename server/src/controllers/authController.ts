@@ -33,7 +33,14 @@ export async function register(req: Request, res: Response) {
   const { name, email, password } = req.body as { name: string; email: string; password: string };
   if (await User.exists({ email })) throw conflict('An account with this email already exists. Try logging in.');
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const user = await User.create({ name, email, passwordHash, lastLoginAt: new Date() });
+  let user;
+  try {
+    user = await User.create({ name, email, passwordHash, lastLoginAt: new Date() });
+  } catch (err) {
+    // Two sign-ups with the same email at once: the unique index catches the second one.
+    if ((err as { code?: number }).code === 11000) throw conflict('An account with this email already exists. Try logging in.');
+    throw err;
+  }
   await UserPreferences.create({ user: user._id });
   setAuthCookie(res, signToken(String(user._id), user.tokenVersion));
   res.status(201).json({ user: publicUser(user) });

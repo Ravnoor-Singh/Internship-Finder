@@ -13,7 +13,11 @@ export function validate(schema: ZodType, part: Part = 'body') {
     const result = schema.safeParse(req[part]);
     if (!result.success) {
       const details = result.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
-      return next(badRequest(details[0] ? `${details[0].path || 'input'}: ${details[0].message}` : 'Invalid input', details));
+      const first = details[0];
+      // Skip the field prefix when the message already names the field ("Password must contain a number").
+      const named = first && first.path && first.message.toLowerCase().includes(first.path.split('.').pop()!.toLowerCase());
+      const message = !first ? 'Invalid input' : named || !first.path ? first.message : `${first.path}: ${first.message}`;
+      return next(badRequest(message, details));
     }
     if (part === 'query') (req as Request & { validatedQuery: unknown }).validatedQuery = result.data;
     else if (part === 'params') Object.assign(req.params, result.data);

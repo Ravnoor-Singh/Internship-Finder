@@ -9,6 +9,25 @@ export function notFoundHandler(_req: Request, res: Response) {
   res.status(404).json({ message: 'Route not found', code: 'NOT_FOUND' });
 }
 
+/** Connection-level MongoDB failures (server down, network, buffering timeout) as opposed to bad queries. */
+function isDatabaseUnavailable(err: unknown): boolean {
+  const name = (err as { name?: string })?.name ?? '';
+  const message = (err as { message?: string })?.message ?? '';
+  return (
+    name === 'MongooseServerSelectionError' ||
+    name === 'MongoServerSelectionError' ||
+    name === 'MongoNetworkError' ||
+    name === 'MongoNotConnectedError' ||
+    /buffering timed out|Client must be connected|connection .* closed/i.test(message)
+  );
+}
+
+/** Answers 503 straight away while the database connection is down, instead of hanging until a timeout. */
+export function requireDatabase(_req: Request, res: Response, next: NextFunction) {
+  if (mongoose.connection.readyState === 1) return next();
+  res.status(503).json({ message: 'The database is not reachable right now. Please try again in a moment.', code: 'DB_UNAVAILABLE' });
+}
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof AppError) {
@@ -23,6 +42,10 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   }
   if (err instanceof mongoose.Error.ValidationError) {
     return res.status(400).json({ message: 'Invalid data', code: 'VALIDATION', details: Object.keys(err.errors) });
+  }
+  if (isDatabaseUnavailable(err)) {
+    logger.error(`Database unavailable on ${req.method} ${req.path}: ${(err as Error)?.message}`);
+    return res.status(503).json({ message: 'The database is not reachable right now. Please try again in a moment.', code: 'DB_UNAVAILABLE' });
   }
   if ((err as { code?: number })?.code === 11000) {
     return res.status(409).json({ message: 'Already exists', code: 'DUPLICATE' });
