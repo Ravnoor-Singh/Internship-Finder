@@ -1,0 +1,216 @@
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  notificationSettings?: { inApp: boolean; email: boolean };
+  createdAt?: string;
+}
+
+export interface Stipend {
+  min?: number;
+  max?: number;
+  currency?: string;
+  period?: string;
+  disclosed?: boolean;
+  unpaid?: boolean;
+  raw?: string;
+}
+
+export interface SourceRef {
+  source: string;
+  sourceName?: string;
+  url?: string;
+  externalId?: string;
+  firstSeenAt?: string;
+  lastSeenAt?: string;
+}
+
+export interface Job {
+  _id: string;
+  title: string;
+  company: string;
+  companyLogo?: string;
+  companyUrl?: string;
+  description?: string;
+  summary?: string;
+  location?: string;
+  countries: string[];
+  workMode: 'remote' | 'hybrid' | 'onsite' | 'unknown';
+  remoteScope?: 'worldwide' | 'restricted' | 'unknown';
+  remoteRegions?: string[];
+  employmentType?: string;
+  isInternship?: boolean;
+  experienceLevel?: string;
+  experienceText?: string;
+  duration?: string;
+  stipend?: Stipend;
+  skills: string[];
+  tags?: string[];
+  postedAt?: string;
+  deadline?: string;
+  applyUrl: string;
+  sources: SourceRef[];
+  primarySource?: string;
+  manualImport?: boolean;
+  verification?: { status: 'active' | 'possibly_expired' | 'expired' | 'unverified'; lastCheckedAt?: string; httpStatus?: number; note?: string; failCount?: number };
+}
+
+export interface ComponentScore {
+  score: number;
+  weight: number;
+  note: string;
+}
+
+export interface Match {
+  _id: string;
+  job: Job;
+  score: number;
+  breakdown?: Record<string, ComponentScore> & { eligibilityFactor?: number };
+  reasons: string[];
+  issues: string[];
+  matchingSkills: string[];
+  missingSkills: string[];
+  relevant: boolean;
+  hardFiltered: boolean;
+  excluded: boolean;
+  matchedRoles: string[];
+  stipendMonthly?: number;
+  saved?: boolean;
+  applicationStatus?: ApplicationStatus | null;
+  firstSeenAt?: string;
+}
+
+export type ApplicationStatus =
+  | 'saved'
+  | 'interested'
+  | 'applied'
+  | 'interview_scheduled'
+  | 'interviewing'
+  | 'rejected'
+  | 'offer_received'
+  | 'not_interested';
+
+export interface Application {
+  _id: string;
+  job: Job;
+  status: ApplicationStatus;
+  notes: string;
+  appliedAt?: string;
+  interviewAt?: string;
+  followUpAt?: string;
+  history: { status: string; at: string }[];
+  match?: { score: number } | null;
+  updatedAt: string;
+}
+
+export interface SourceRun {
+  key: string;
+  name: string;
+  mode: string;
+  status: 'pending' | 'running' | 'ok' | 'error' | 'skipped' | 'external';
+  found: number;
+  error?: string;
+  durationMs?: number;
+  externalLinks: { label: string; url: string }[];
+}
+
+export interface SearchRecord {
+  _id: string;
+  trigger: 'manual' | 'scheduled';
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  roles: string[];
+  queries: string[];
+  sources: SourceRun[];
+  totals: { fetched: number; unique: number; relevant: number; newMatches: number };
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  createdAt: string;
+}
+
+export interface SourceInfo {
+  key: string;
+  name: string;
+  homepage: string;
+  mode: 'api' | 'feed' | 'search-api' | 'external';
+  description: string;
+  accessNotes: string;
+  regions: string[];
+  internshipFocused: boolean;
+  requiresCredentials: string[];
+  configured: boolean;
+  searchable: boolean;
+  lastRunAt?: string;
+  lastStatus: string;
+  lastError?: string;
+  lastCount: number;
+  externalLinks: { label: string; url: string }[];
+}
+
+export interface ResumeAnalysis {
+  summary: string;
+  skills: string[];
+  softSkills: string[];
+  education: { institution: string; degree: string; field: string; startYear: string; endYear: string; score: string }[];
+  experience: { title: string; company: string; duration: string; description: string }[];
+  projects: { name: string; description: string; technologies: string[] }[];
+  qualifications: string[];
+  keywords: string[];
+  yearsOfExperience: number;
+  analyzedBy: 'rules' | 'ai';
+  analyzedAt?: string;
+}
+
+export interface Resume {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  textLength: number;
+  analysis: ResumeAnalysis;
+  editedByUser: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Preferences {
+  roles: string[];
+  stipend: { min: number; max: number; currency: string; paidOnly: boolean; includeUnpaid: boolean; includeUndisclosed: boolean };
+  workModes: string[];
+  remoteWorldwide: boolean;
+  remoteEligibility: 'india' | 'anywhere';
+  homeCountry: string;
+  locations: { country: string; city: string }[];
+  durationMonths: { min: number; max: number };
+  startDate?: string | null;
+  experienceLevels: string[];
+  requiredSkills: string[];
+  excludedKeywords: string[];
+  datePostedWithinDays: number;
+  workAuthorization: string;
+  needsVisaSponsorship: boolean;
+  internshipTypes: string[];
+  sources: string[];
+  schedule: { enabled: boolean; frequency: 'daily' | 'weekly'; hour: number; dayOfWeek: number; nextRunAt?: string; lastRunAt?: string };
+  alerts: { enabled: boolean; minScore: number };
+}
+
+export interface Report {
+  _id: string;
+  filename: string;
+  jobCount: number;
+  size: number;
+  format: 'pdf' | 'csv';
+  filters: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  _id: string;
+  type: string;
+  title: string;
+  body: string;
+  link?: string;
+  read: boolean;
+  createdAt: string;
+}

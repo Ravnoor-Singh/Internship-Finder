@@ -1,0 +1,389 @@
+/**
+ * End-to-end API tests against an in-memory MongoDB. Job sources are fed
+ * MOCKED provider responses; nothing here is presented as a real listing.
+ */
+import crypto from 'node:crypto';
+import { describe, expect, it, beforeAll, afterAll, vi } from 'vitest';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import { extractText, getDocumentProxy } from 'unpdf';
+import { app, clearDb, fakeHttp, makeDocx, makePdf, newUser, startDb, stopDb, waitFor } from './helpers.js';
+import * as fx from './fixtures.js';
+import { startSearch } from '../src/services/searchService.js';
+import { setRatesForTest } from '../src/services/fxService.js';
+import { SearchHistory, User, Job, JobMatch } from '../src/models/index.js';
+import { upsertJob } from '../src/services/jobStore.js';
+import { checkUrl } from '../src/services/linkVerifier.js';
+import { extractFromUrl } from '../src/services/importService.js';
+
+beforeAll(async () => {
+  await startDb();
+  setRatesForTest({ USD: 1, INR: 93, EUR: 0.91, GBP: 0.76 });
+});
+afterAll(async () => {
+  await stopDb();
+});
+
+describe('authentication', () => {
+  it('registers, reads the session, logs out and logs back in', async () => {
+    const { agent, email } = await newUser('Riya');
+    const me = await agent.get('/api/auth/me');
+    expect(me.status).toBe(200);
+    expect(me.body.user).toMatchObject({ name: 'Riya', email });
+    expect(me.body.user.passwordHash).toBeUndefined();
+    await agent.post('/api/auth/logout').expect(200);
+    await agent.get('/api/auth/me').expect(401);
+    await agent.post('/api/auth/login').send({ email, password: 'wrong-pass1' }).expect(401);
+    const login = await agent.post('/api/auth/login').send({ email, password: 'Passw0rd!' });
+    expect(login.status).toBe(200);
+    expect(String(login.headers['set-cookie'])).toMatch(/if_session=.*HttpOnly/i);
+    await agent.get('/api/auth/me').expect(200);
+  });
+
+  it('validates input and rejects duplicate emails', async () => {
+    const a = request(app());
+    const bad = await a.post('/api/auth/register').send({ name: 'X', email: 'not-an-email', password: 'short' });
+    expect(bad.status).toBe(400);
+    const { email } = await newUser();
+    const dup = await a.post('/api/auth/register').send({ name: 'Y', email, password: 'Passw0rd!' });
+    expect(dup.status).toBe(409);
+  });
+
+  it('blocks protected routes without a session', async () => {
+    await request(app()).get('/api/preferences').expect(401);
+    await request(app()).get('/api/matches').expect(401);
+  });
+
+  it('resets a password with a valid token and invalidates old sessions', async () => {
+    const { agent, email } = await newUser();
+    const forgot = await request(app()).post('/api/auth/forgot-password').send({ email });
+    expect(forgot.status).toBe(200);
+    const unknown = await request(app()).post('/api/auth/forgot-password').send({ email: 'nobody@example.com' });
+    expect(unknown.body.message).toBe(forgot.body.message); // no account enumeration
+    // Replace the emailed token with one we know (the real token is only sent by email).
+    const token = crypto.randomBytes(32).toString('hex');
+    await User.updateOne({ email }, { resetPasswordTokenHash: crypto.createHash('sha256').update(token).digest('hex'), resetPasswordExpires: new Date(Date.now() + 60000) });
+    await request(app()).post('/api/auth/reset-password').send({ token: 'a'.repeat(64), password: 'NewPassw0rd' }).expect(400);
+    await request(app()).post('/api/auth/reset-password').send({ token, password: 'NewPassw0rd' }).expect(200);
+    await agent.get('/api/auth/me').expect(401); // old session revoked
+    await request(app()).post('/api/auth/login').send({ email, password: 'NewPassw0rd' }).expect(200);
+    await request(app()).post('/api/auth/reset-password').send({ token, password: 'Another1pass' }).expect(400); // single use
+  });
+});
+
+describe('CV upload and analysis', () => {
+  it('parses a PDF CV and extracts skills', async () => {
+    const { agent } = await newUser();
+    const res = await agent.post('/api/resume').attach('file', await makePdf(), { filename: 'cv.pdf', contentType: 'application/pdf' });
+    expect(res.status).toBe(201);
+    expect(res.body.resume.analysis.skills).toEqual(expect.arrayContaining(['React', 'Node.js', 'Express', 'MongoDB']));
+    expect(res.body.resume.storedName).toBeUndefined();
+    const file = await agent.get('/api/resume/file');
+    expect(file.status).toBe(200);
+    expect(file.headers['content-type']).toBe('application/pdf');
+  });
+
+  it('parses a DOCX CV, supports edits, replacement and deletion', async () => {
+    const { agent } = await newUser();
+    const up = await agent.post('/api/resume').attach('file', await makeDocx(), { filename: 'cv.docx' });
+    expect(up.status).toBe(201);
+    const a = up.body.resume.analysis;
+    expect(a.skills).toEqual(expect.arrayContaining(['TypeScript', 'Python']));
+    expect(a.education.length).toBeGreaterThan(0);
+    const edited = await agent.put('/api/resume/analysis').send({ ...a, skills: [...a.skills, 'docker', 'Figma'] });
+    expect(edited.status).toBe(200);
+    expect(edited.body.resume.analysis.skills).toEqual(expect.arrayContaining(['Docker', 'Figma']));
+    expect(edited.body.resume.editedByUser).toBe(true);
+    const replaced = await agent.post('/api/resume').attach('file', await makePdf('SKILLS\nPython, Django, SQL, Pandas\nEDUCATION\nBSc Computer Science, Delhi University 2025'), { filename: 'new.pdf' });
+    expect(replaced.body.resume.originalName).toBe('new.pdf');
+    expect(replaced.body.resume.analysis.skills).toContain('Django');
+    await agent.delete('/api/resume').expect(200);
+    const after = await agent.get('/api/resume');
+    expect(after.body.resume).toBeNull();
+  });
+
+  it('rejects wrong file types and disguised files', async () => {
+    const { agent } = await newUser();
+    const txt = await agent.post('/api/resume').attach('file', Buffer.from('hello'), { filename: 'cv.txt', contentType: 'text/plain' });
+    expect(txt.status).toBe(415);
+    const fake = await agent.post('/api/resume').attach('file', Buffer.from('this is not really a pdf file at all'), { filename: 'cv.pdf', contentType: 'application/pdf' });
+    expect(fake.status).toBe(415);
+  });
+});
+
+describe('preferences', () => {
+  it('saves and validates preferences', async () => {
+    const { agent } = await newUser();
+    const def = await agent.get('/api/preferences');
+    expect(def.body.preferences.stipend.currency).toBe('INR');
+    const bad = await agent.put('/api/preferences').send({ ...def.body.preferences, stipend: { ...def.body.preferences.stipend, min: 5000, max: 100 } });
+    expect(bad.status).toBe(400);
+    const saved = await agent.put('/api/preferences').send({
+      roles: ['MERN Stack Developer Intern', 'Frontend Developer Intern'],
+      stipend: { min: 10000, max: 40000, currency: 'INR', paidOnly: false, includeUnpaid: false, includeUndisclosed: true },
+      workModes: ['remote', 'hybrid'],
+      remoteWorldwide: true,
+      remoteEligibility: 'india',
+      locations: [{ country: 'India', city: 'Bengaluru' }, { country: 'Germany', city: '' }],
+      excludedKeywords: ['sales'],
+      requiredSkills: ['reactjs'],
+      schedule: { enabled: true, frequency: 'weekly', hour: 8, dayOfWeek: 1 },
+    });
+    expect(saved.status).toBe(200);
+    const p = saved.body.preferences;
+    expect(p.roles).toEqual(['MERN Stack Developer Intern', 'Frontend Developer Intern']);
+    expect(p.requiredSkills).toEqual(['React']);
+    expect(new Date(p.schedule.nextRunAt).getDay()).toBe(1);
+  });
+});
+
+describe('discovery, matching, dashboard and tracking', () => {
+  let agent: Awaited<ReturnType<typeof newUser>>['agent'];
+  let userId: string;
+
+  beforeAll(async () => {
+    const u = await newUser('Searcher');
+    agent = u.agent;
+    userId = u.id;
+    await agent.post('/api/resume').attach('file', await makePdf(), { filename: 'cv.pdf' });
+    await agent.put('/api/preferences').send({
+      roles: ['Full Stack Developer Intern', 'Software Engineer Intern'],
+      stipend: { min: 10000, max: 0, currency: 'INR', paidOnly: false, includeUnpaid: true, includeUndisclosed: true },
+      workModes: ['remote', 'onsite', 'hybrid'],
+      remoteWorldwide: true,
+      remoteEligibility: 'anywhere',
+      locations: [{ country: 'India', city: '' }, { country: 'Germany', city: '' }, { country: 'United States', city: '' }],
+      experienceLevels: ['internship', 'entry'],
+      internshipTypes: ['internship'],
+      datePostedWithinDays: 30,
+    });
+  });
+
+  it('searches several sources in the background; one failing source does not stop the rest', async () => {
+    const http = fakeHttp({
+      'remotive.com': fx.remotiveFixture,
+      'remoteok.com': new Error('HTTP 503 from remoteok.com'),
+      'himalayas.app': fx.himalayasFixture,
+      'weworkremotely.com': fx.wwrFixture,
+      'arbeitnow.com': fx.arbeitnowFixture,
+      'raw.githubusercontent.com': fx.simplifyFixture,
+      'jobicy.com': fx.jobicyFixture,
+      'frankfurter': { rates: { INR: 93, EUR: 0.91, GBP: 0.76 } },
+    });
+    const history = await startSearch(new mongoose.Types.ObjectId(userId), {
+      sources: ['remotive', 'remoteok', 'himalayas', 'weworkremotely', 'arbeitnow', 'simplify', 'jobicy', 'internshala', 'googlejobs'],
+    }, { http });
+    const done = await waitFor(async () => {
+      const h = await SearchHistory.findById(history._id).lean();
+      return h?.status === 'completed' ? h : null;
+    });
+    const byKey = Object.fromEntries(done.sources.map((s) => [s.key, s]));
+    expect(byKey.remoteok.status).toBe('error');
+    expect(byKey.remoteok.error).toMatch(/503/);
+    expect(byKey.remotive.status).toBe('ok');
+    expect(byKey.himalayas.found).toBe(1);
+    expect(byKey.internshala.status).toBe('external');
+    expect(byKey.internshala.externalLinks.length).toBeGreaterThan(0);
+    expect(byKey.googlejobs.status).toBe('skipped');
+    expect(byKey.googlejobs.error).toMatch(/SEARCH_API_KEY/);
+    expect(done.totals.unique).toBeGreaterThanOrEqual(5);
+    expect(done.totals.relevant).toBeGreaterThan(0);
+    expect(done.queries).toEqual(expect.arrayContaining(['Full Stack Developer Intern']));
+
+    const hist = await agent.get('/api/searches');
+    expect(hist.body.items[0]._id).toBe(String(history._id));
+  });
+
+  it('lists matches with scores, filters and sorting', async () => {
+    const all = await agent.get('/api/matches?view=all&sort=match');
+    expect(all.status).toBe(200);
+    expect(all.body.total).toBeGreaterThan(0);
+    const scores = all.body.items.map((i: { score: number }) => i.score);
+    expect([...scores].sort((a, b) => b - a)).toEqual(scores);
+    const top = all.body.items[0];
+    expect(top.job.title).toBe('Full Stack Developer Intern');
+    expect(top.reasons.length).toBeGreaterThan(0);
+
+    const remote = await agent.get('/api/matches?view=all&modes=remote');
+    expect(remote.body.items.every((i: { job: { workMode: string } }) => i.job.workMode === 'remote')).toBe(true);
+    const germany = await agent.get('/api/matches?view=all&countries=Germany');
+    expect(germany.body.items.map((i: { job: { company: string } }) => i.job.company)).toContain('Berlin Startup GmbH');
+    const bySource = await agent.get('/api/matches?view=all&sources=himalayas');
+    expect(bySource.body.items).toHaveLength(1);
+    const company = await agent.get('/api/matches?view=all&sort=company');
+    const names = company.body.items.map((i: { job: { company: string } }) => i.job.company);
+    expect(names).toEqual([...names].sort((a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' })));
+    const stipend = await agent.get('/api/matches?view=all&sort=stipend');
+    expect(stipend.body.items[0].stipendMonthly).toBeGreaterThan(0);
+    const min = await agent.get('/api/matches?view=all&minScore=60');
+    expect(min.body.items.every((i: { score: number }) => i.score >= 60)).toBe(true);
+    const skill = await agent.get('/api/matches?view=all&skills=React');
+    expect(skill.body.items.every((i: { job: { skills: string[] } }) => i.job.skills.includes('React'))).toBe(true);
+    await agent.get('/api/matches?sort=bogus').expect(400);
+  });
+
+  it('shows dashboard statistics', async () => {
+    const d = await agent.get('/api/dashboard');
+    expect(d.status).toBe(200);
+    expect(d.body.totals.discovered).toBeGreaterThan(0);
+    expect(d.body.totals.sourcesSearched).toBe(6);
+    expect(d.body.topMatches.length).toBeGreaterThan(0);
+  });
+
+  it('shows job details, saves, excludes and tracks applications', async () => {
+    const list = await agent.get('/api/matches?view=all');
+    const jobId = list.body.items[0].job._id;
+    const detail = await agent.get(`/api/jobs/${jobId}`);
+    expect(detail.body.job.description.length).toBeGreaterThan(10);
+    expect(detail.body.match.breakdown.skills).toBeDefined();
+
+    await agent.post(`/api/saved/${jobId}`).expect(201);
+    const saved = await agent.get('/api/saved');
+    expect(saved.body.items).toHaveLength(1);
+
+    const created = await agent.post('/api/applications').send({ jobId, status: 'applied', notes: 'Sent CV' });
+    expect(created.status).toBe(201);
+    expect(created.body.application.appliedAt).toBeTruthy();
+    const appId = created.body.application._id;
+    const upd = await agent.patch(`/api/applications/${appId}`).send({ status: 'interview_scheduled', interviewAt: '2026-12-05', followUpAt: '2026-12-01' });
+    expect(upd.body.application.status).toBe('interview_scheduled');
+    expect(upd.body.application.history.map((h: { status: string }) => h.status)).toEqual(['applied', 'interview_scheduled']);
+    await agent.patch(`/api/applications/${appId}`).send({ status: 'hired' }).expect(400);
+    const apps = await agent.get('/api/applications');
+    expect(apps.body.items[0].job.title).toBeTruthy();
+
+    const other = list.body.items[1].job._id;
+    await agent.post(`/api/matches/${other}/exclude`).expect(200);
+    const after = await agent.get('/api/matches?view=all');
+    expect(after.body.items.map((i: { job: { _id: string } }) => i.job._id)).not.toContain(other);
+    const excluded = await agent.get('/api/matches?view=excluded');
+    expect(excluded.body.items.map((i: { job: { _id: string } }) => i.job._id)).toContain(other);
+    await agent.delete(`/api/matches/${other}/exclude`).expect(200);
+  });
+
+  it('keeps every user\'s data private', async () => {
+    const stranger = await newUser('Stranger');
+    const list = await agent.get('/api/matches?view=all');
+    const jobId = list.body.items[0].job._id;
+    await stranger.agent.get(`/api/jobs/${jobId}`).expect(404);
+    const apps = await agent.get('/api/applications');
+    await stranger.agent.patch(`/api/applications/${apps.body.items[0]._id}`).send({ status: 'rejected' }).expect(404);
+    const s = await stranger.agent.get('/api/saved');
+    expect(s.body.items).toHaveLength(0);
+    const searches = await agent.get('/api/searches');
+    await stranger.agent.get(`/api/searches/${searches.body.items[0]._id}`).expect(404);
+    await stranger.agent.get('/api/resume/file').expect(404);
+  });
+
+  it('generates a PDF report with clickable application links, and a CSV export', async () => {
+    const res = await agent.post('/api/reports').send({ format: 'pdf', scope: 'all' });
+    expect(res.status).toBe(201);
+    expect(res.body.report.filename).toMatch(/^Internship_Report_\d{4}-\d{2}-\d{2}\.pdf$/);
+    const dl = await agent.get(`/api/reports/${res.body.report._id}/download`).buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(dl.status).toBe(200);
+    const pdf = dl.body as Buffer;
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const raw = pdf.toString('latin1');
+    expect(raw).toContain('/URI (https://remotive.com/remote-jobs/software-dev/full-stack-developer-intern-101)');
+    const doc = await getDocumentProxy(new Uint8Array(pdf));
+    const { text, totalPages } = await extractText(doc, { mergePages: true });
+    expect(totalPages).toBeGreaterThanOrEqual(2);
+    expect(text).toMatch(/Internship Report/);
+    expect(text).toMatch(/Full Stack Developer Intern/);
+    expect(text).toMatch(/Page 1 of \d+/);
+    expect(text).toMatch(/Matching skills/i);
+
+    const second = await agent.post('/api/reports').send({ format: 'pdf', scope: 'all' });
+    expect(second.body.report.filename).toMatch(/_2\.pdf$/);
+
+    const csv = await agent.post('/api/reports').send({ format: 'csv', scope: 'all' });
+    expect(csv.status).toBe(201);
+    const csvDl = await agent.get(`/api/reports/${csv.body.report._id}/download`);
+    expect(csvDl.text).toMatch(/Match %,Title,Company/);
+    const shortlisted = await agent.post('/api/reports').send({ format: 'pdf', scope: 'shortlisted' });
+    expect(shortlisted.body.report.jobCount).toBe(1);
+    const hist = await agent.get('/api/reports');
+    expect(hist.body.items.length).toBe(4);
+
+    const stranger = await newUser();
+    await stranger.agent.get(`/api/reports/${res.body.report._id}/download`).expect(404);
+  });
+});
+
+describe('duplicate detection', () => {
+  it('merges the same posting from two sources and keeps both references', async () => {
+    await clearDb();
+    const base = { externalId: 'a1', title: 'Backend Intern', company: 'Initech Ltd', applyUrl: 'https://initech.example/jobs/9?utm_source=x', description: 'Node.js APIs and PostgreSQL for payments.', location: 'Remote' };
+    const r1 = await upsertJob(base, 'remotive', 'Remotive');
+    const r2 = await upsertJob({ ...base, externalId: 'zz', company: 'Initech', applyUrl: 'https://www.initech.example/jobs/9', stipend: { min: 900, max: 900, currency: 'USD', period: 'month', disclosed: true, unpaid: false } }, 'jobicy', 'Jobicy');
+    expect(r1!.created).toBe(true);
+    expect(r2!.created).toBe(false);
+    const job = await Job.findById(r1!.job._id).lean();
+    expect(job!.sources.map((s) => s.source)).toEqual(['remotive', 'jobicy']);
+    expect(job!.stipend!.disclosed).toBe(true);
+    const r3 = await upsertJob({ ...base, externalId: 'b2', applyUrl: 'https://other.example/x', title: 'Backend Intern', company: 'Initech', location: 'Pune', description: 'Completely different internship about mobile games in Unity and C#.' }, 'arbeitnow', 'Arbeitnow');
+    expect(r3!.created).toBe(true);
+    expect(await Job.countDocuments()).toBe(2);
+    expect(await JobMatch.countDocuments()).toBe(0);
+  });
+});
+
+describe('link verification', () => {
+  const mk = (status: number, body = '') => vi.fn(async () => new Response(body, { status }));
+  it('distinguishes active, possibly expired, expired and unverified', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 }))); // robots.txt missing = allowed
+    expect((await checkUrl('https://example.com/job', 0, mk(200, '<h1>Apply now</h1>'))).status).toBe('active');
+    expect((await checkUrl('https://example.com/job', 0, mk(200, 'This job is no longer accepting applications'))).status).toBe('possibly_expired');
+    const first = await checkUrl('https://example.com/job', 0, mk(404));
+    expect(first.status).toBe('possibly_expired');
+    expect((await checkUrl('https://example.com/job', first.failCount, mk(404))).status).toBe('expired');
+    expect((await checkUrl('https://example.com/job', 0, mk(503))).status).toBe('unverified');
+    expect((await checkUrl('https://example.com/job', 0, mk(403))).status).toBe('unverified');
+    const down = await checkUrl('https://example.com/job', 1, vi.fn(async () => { throw new Error('ECONNRESET'); }));
+    expect(down).toMatchObject({ status: 'unverified', failCount: 1 });
+    expect((await checkUrl('http://127.0.0.1/admin', 0, mk(200))).status).toBe('unverified');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('manual import', () => {
+  it('reads schema.org JobPosting data from a page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
+    const html = `<html><head><script type="application/ld+json">${JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'JobPosting',
+      title: 'React Developer Intern',
+      description: '<p>Work with React and TypeScript for 3 months internship.</p>',
+      datePosted: '2026-11-20',
+      validThrough: '2026-12-31',
+      employmentType: 'INTERN',
+      hiringOrganization: { '@type': 'Organization', name: 'Example Corp' },
+      jobLocation: { '@type': 'Place', address: { addressLocality: 'Pune', addressCountry: 'IN' } },
+      baseSalary: { '@type': 'MonetaryAmount', currency: 'INR', value: { minValue: 15000, maxValue: 20000, unitText: 'MONTH' } },
+    })}</script></head><body></body></html>`;
+    const p = await extractFromUrl('https://example.com/careers/react-intern', vi.fn(async () => new Response(html, { status: 200 })));
+    vi.unstubAllGlobals();
+    expect(p).toMatchObject({ extractedFrom: 'json-ld', title: 'React Developer Intern', company: 'Example Corp', isInternship: true, countries: ['India'] });
+    expect(p.stipend).toMatchObject({ min: 15000, max: 20000, currency: 'INR', period: 'month' });
+  });
+
+  it('refuses private network addresses', async () => {
+    await expect(extractFromUrl('http://localhost:5000/api/health')).rejects.toThrow(/Private addresses/);
+    await expect(extractFromUrl('http://192.168.1.1/')).rejects.toThrow(/Private addresses/);
+  });
+
+  it('saves a manually entered job and scores it', async () => {
+    const { agent } = await newUser();
+    await agent.put('/api/preferences').send({ roles: ['Frontend Developer Intern'], workModes: ['remote'] });
+    const res = await agent.post('/api/jobs/import').send({ url: 'https://example.com/jobs/frontend-intern', title: 'Frontend Developer Intern', company: 'Example', workMode: 'remote', stipendMin: 15000, stipendCurrency: 'INR', save: true });
+    expect(res.status).toBe(201);
+    const d = await agent.get(`/api/jobs/${res.body.jobId}`);
+    expect(d.body.saved).toBe(true);
+    expect(d.body.match.score).toBeGreaterThan(0);
+    expect(d.body.job.sources[0].source).toBe('manual');
+  });
+});
