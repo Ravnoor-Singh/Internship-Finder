@@ -23,7 +23,7 @@ export default function SearchStart() {
   }, [prefs.data]);
   useEffect(() => {
     if (sources.data && prefs.data) {
-      const searchable = sources.data.sources.filter((s) => s.runnable || s.mode === 'external').map((s) => s.key);
+      const searchable = sources.data.sources.filter((s) => s.runnable || s.externalLinks.length > 0).map((s) => s.key);
       setSelected(prefs.data.sources.length ? prefs.data.sources.filter((k) => searchable.includes(k)) : searchable);
     }
   }, [sources.data, prefs.data]);
@@ -93,8 +93,8 @@ export default function SearchStart() {
                 <SectionTitle title={g.title} description={g.desc} />
                 <div className="grid gap-2 sm:grid-cols-2">
                   {list.map((s) => {
-                    // External platforms stay selectable without a key: they still add search links.
-                    const disabled = s.status === 'needs_key' && s.mode !== 'external';
+                    // Sources with search links stay selectable without a key: they still add those links.
+                    const disabled = s.status === 'needs_key' && !s.externalLinks.length;
                     const on = selected.includes(s.key);
                     return (
                       <label key={s.key} className={`flex items-start gap-2.5 rounded-lg border p-3 ${disabled ? 'cursor-not-allowed border-zinc-200 bg-zinc-50/80' : 'cursor-pointer border-zinc-200 hover:bg-zinc-50'}`}>

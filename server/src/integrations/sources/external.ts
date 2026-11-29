@@ -6,11 +6,12 @@ import type { ExternalLink, SearchQuery, SourceAdapter } from './types.js';
  * the platform itself, so the user searches there directly (and can import a
  * listing they like with "Manual import"). Where an aggregator API indexes a
  * platform (`coveredBy`), its listings also arrive through that aggregator.
+ * HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator and Startup.jobs
+ * are searched through SerpApi instead: see serpboards.ts.
  */
 
 const enc = encodeURIComponent;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const google = (site: string, q: string) => `https://www.google.com/search?q=${enc(`site:${site} ${q}`)}`;
 
 function topQueries(q: SearchQuery, n = 2): string[] {
   return q.queries.slice(0, n);
@@ -47,57 +48,6 @@ export const externalSources: SourceAdapter[] = [
         { label: `Internshala: "${first}" internships`, url: `https://internshala.com/internships/keywords-${slug(first)}/` },
       ];
     },
-  }),
-  make({
-    key: 'hiringcafe',
-    name: 'HiringCafe',
-    homepage: 'https://hiringcafe.com/',
-    description: 'Job search engine that indexes company career pages.',
-    accessNotes: NO_API,
-    regions: ['Worldwide'],
-    links: (q) =>
-      topQueries(q).map((t) => ({
-        label: `HiringCafe: "${t}"`,
-        url: `https://hiringcafe.com/?searchState=${enc(JSON.stringify({ searchQuery: t }))}`,
-      })),
-  }),
-  make({
-    key: 'welcometothejungle',
-    name: 'Welcome to the Jungle',
-    homepage: 'https://www.welcometothejungle.com/',
-    description: 'Startup and tech jobs, strong in France and Europe.',
-    accessNotes: NO_API,
-    regions: ['Europe', 'France', 'United States'],
-    links: (q) =>
-      topQueries(q).map((t) => ({
-        label: `Welcome to the Jungle: "${t}" (internships)`,
-        url: `https://www.welcometothejungle.com/en/jobs?query=${enc(t)}&refinementList%5Bcontract_type%5D%5B%5D=internship`,
-      })),
-  }),
-  make({
-    key: 'wellfound',
-    name: 'Wellfound',
-    homepage: 'https://wellfound.com/',
-    description: 'Startup jobs (formerly AngelList Talent).',
-    accessNotes: `${NO_API} Search requires a Wellfound login.`,
-    regions: ['Worldwide'],
-    links: (q) => [
-      { label: 'Wellfound: software engineer roles', url: 'https://wellfound.com/role/r/software-engineer' },
-      ...topQueries(q).map((t) => ({ label: `Wellfound via Google: "${t}"`, url: google('wellfound.com/jobs', t) })),
-    ],
-  }),
-  make({
-    key: 'ycombinator',
-    name: 'Y Combinator – Work at a Startup',
-    homepage: 'https://www.workatastartup.com/',
-    description: 'Jobs and internships at YC-funded startups.',
-    accessNotes: `${NO_API} Work at a Startup requires a login; YC's public job board is linked as well.`,
-    regions: ['United States', 'Remote', 'Worldwide'],
-    links: (q) => [
-      { label: 'Work at a Startup: internships', url: 'https://www.workatastartup.com/jobs?jobType=internship' },
-      { label: 'YC jobs: software engineer', url: 'https://www.ycombinator.com/jobs/role/software-engineer' },
-      ...topQueries(q, 1).map((t) => ({ label: `YC jobs via Google: "${t}"`, url: google('ycombinator.com/companies', `${t} jobs`) })),
-    ],
   }),
   make({
     key: 'linkedin',
@@ -140,15 +90,6 @@ export const externalSources: SourceAdapter[] = [
     regions: ['Worldwide'],
     coveredBy: ['googlejobs'],
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Glassdoor: "${t}"`, url: `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${enc(t)}` })),
-  }),
-  make({
-    key: 'startupjobs',
-    name: 'Startup.jobs',
-    homepage: 'https://startup.jobs/',
-    description: 'Startup job board.',
-    accessNotes: NO_API,
-    regions: ['Worldwide'],
-    links: (q) => topQueries(q, 1).map((t) => ({ label: `Startup.jobs: "${t}"`, url: `https://startup.jobs/?q=${enc(t)}` })),
   }),
   make({
     key: 'handshake',

@@ -220,7 +220,7 @@ export default function Preferences() {
                     type="button"
                     size="sm"
                     variant="ghost"
-                    onClick={() => set('sources', sources.data!.filter((s) => s.status !== 'needs_key' || s.mode === 'external').map((s) => s.key))}
+                    onClick={() => set('sources', sources.data!.filter((s) => s.status !== 'needs_key' || s.externalLinks.length > 0).map((s) => s.key))}
                   >
                     Select all available
                   </Button>
@@ -238,7 +238,7 @@ export default function Preferences() {
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {sources.data?.map((s) => {
                   const on = p.sources.includes(s.key);
-                  const locked = s.status === 'needs_key' && s.mode !== 'external';
+                  const locked = s.status === 'needs_key' && !s.externalLinks.length;
                   return (
                     <label
                       key={s.key}
@@ -259,7 +259,7 @@ export default function Preferences() {
                         <span className="mt-0.5 block text-xs text-zinc-500">
                           {s.regions.join(', ')} · {s.method}
                         </span>
-                        {s.status === 'needs_key' && s.mode === 'external' ? (
+                        {s.status === 'needs_key' && s.externalLinks.length > 0 ? (
                           <span className="mt-1 block text-xs text-amber-700">Adds search links. Listings come into your results once {s.missingCredentials.join(' or ')} is set.</span>
                         ) : s.status === 'needs_key' ? (
                           <span className="mt-1 block text-xs text-amber-700">Needs {s.missingCredentials.join(' and ')} in server/.env.</span>

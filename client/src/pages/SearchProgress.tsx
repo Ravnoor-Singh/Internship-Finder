@@ -40,7 +40,8 @@ export default function SearchProgress() {
   const auto = s.sources.filter((x) => x.mode !== 'external');
   const done = auto.filter((x) => ['ok', 'error', 'skipped'].includes(x.status)).length;
   const pct = auto.length ? Math.round((done / auto.length) * 100) : 100;
-  const external = s.sources.filter((x) => x.mode === 'external');
+  // Also live sources that could not run this time but have search links to fall back on.
+  const external = s.sources.filter((x) => x.mode === 'external' || (x.status === 'skipped' && x.externalLinks.length > 0));
   const finished = s.status === 'completed' || s.status === 'failed';
 
   return (

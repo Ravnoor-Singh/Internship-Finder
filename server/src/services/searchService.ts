@@ -78,8 +78,11 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
       name: a.name,
       mode: a.mode,
       status: a.mode === 'external' ? 'external' : missingCredentials(a).length ? 'skipped' : 'pending',
-      error: missingCredentials(a).length ? `Not searched: needs ${missingCredentials(a).join(' and ')} in server/.env` : undefined,
-      externalLinks: a.mode === 'external' ? a.externalLinks?.(query) ?? [] : [],
+      error: missingCredentials(a).length
+        ? `Not searched: needs ${missingCredentials(a).join(' and ')} in server/.env${a.externalLinks ? '. Search links were added instead.' : ''}`
+        : undefined,
+      // Live sources that also have search links (the SerpApi boards) keep them as a fallback.
+      externalLinks: a.externalLinks?.(query) ?? [],
     })),
   });
 
@@ -142,9 +145,17 @@ async function runSearch(
         } catch (err) {
           // One failed source never stops the whole search.
           const { message } = await recordFailure(adapter, err, Date.now() - started, 'search');
+          // A source with search links falls back to them (e.g. SerpApi quota used up) instead of an error.
+          const fallback = Boolean(adapter.externalLinks);
           await SearchHistory.updateOne(
             { _id: historyId, 'sources.key': adapter.key },
-            { $set: { 'sources.$.status': 'error', 'sources.$.error': message, 'sources.$.durationMs': Date.now() - started } },
+            {
+              $set: {
+                'sources.$.status': fallback ? 'skipped' : 'error',
+                'sources.$.error': fallback ? `Live search unavailable (${message}). Search links were added instead.` : message,
+                'sources.$.durationMs': Date.now() - started,
+              },
+            },
           );
         }
       }),

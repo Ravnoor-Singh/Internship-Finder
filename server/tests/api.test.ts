@@ -265,7 +265,10 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.adzuna).toMatchObject({ status: 'needs_key', missingCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'] });
     // LinkedIn listings would come in through Google Jobs, which has no key here.
     expect(byKey.linkedin).toMatchObject({ status: 'needs_key', mode: 'external', missingCredentials: ['SERPAPI_API_KEY'], coveredBy: ['googlejobs'] });
-    expect(byKey.wellfound).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
+    expect(byKey.handshake).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
+    // The startup boards are live sources now; without a key they need one, and keep their search links.
+    expect(byKey.wellfound).toMatchObject({ status: 'needs_key', mode: 'api', runnable: false, missingCredentials: ['SERPAPI_API_KEY'] });
+    expect((byKey.wellfound.externalLinks as unknown[]).length).toBeGreaterThan(0);
     expect(byKey.internshala).toMatchObject({ status: 'needs_key', runnable: false, coveredBy: ['googlejobs'] });
     // Never queried in this test run, so it must not claim to work.
     expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
@@ -422,6 +425,63 @@ describe('discovery, matching, dashboard and tracking', () => {
 
     const stranger = await newUser();
     await stranger.agent.get(`/api/reports/${res.body.report._id}/download`).expect(404);
+  });
+});
+
+describe('SerpApi startup boards', () => {
+  it('caches SerpApi responses in MongoDB for 6 hours, without the API key, and reuses them', async () => {
+    const { env } = await import('../src/config/env.js');
+    const { serpSearch } = await import('../src/integrations/sources/serpapi.js');
+    const { ApiCache } = await import('../src/models/index.js');
+    const saved = env.SERPAPI_API_KEY;
+    env.SERPAPI_API_KEY = 'secret-key-123';
+    try {
+      const http = fakeHttp({
+        'site%3Awellfound.com': { organic_results: [{ title: 'Intern at Acme', link: 'https://wellfound.com/jobs/1-intern' }] },
+        'site%3Astartup.jobs': { error: "Google hasn't returned any results for this query." },
+      });
+      const first = await serpSearch({ engine: 'google', q: 'site:wellfound.com intern' }, http);
+      // Same request with parameters in another order: answered from the database.
+      const again = await serpSearch({ q: 'site:wellfound.com intern', engine: 'google' }, http);
+      expect(again).toEqual(first);
+      // "No results" is cached too, so it is not paid for twice.
+      await serpSearch({ engine: 'google', q: 'site:startup.jobs intern' }, http);
+      await serpSearch({ engine: 'google', q: 'site:startup.jobs intern' }, http);
+      expect(http.calls).toHaveLength(2);
+      const docs = await ApiCache.find().lean();
+      expect(docs).toHaveLength(2);
+      for (const d of docs) {
+        expect(JSON.stringify(d)).not.toContain('secret-key-123');
+        const ttlH = (d.expiresAt.getTime() - Date.now()) / 3600e3;
+        expect(ttlH).toBeGreaterThan(5.9);
+        expect(ttlH).toBeLessThanOrEqual(6);
+      }
+    } finally {
+      env.SERPAPI_API_KEY = saved;
+    }
+  });
+
+  it('falls back to the board\'s search links when the SerpApi quota is used up', async () => {
+    const { env } = await import('../src/config/env.js');
+    const { agent, id } = await newUser();
+    const def = (await agent.get('/api/preferences')).body.preferences;
+    await agent.put('/api/preferences').send({ ...def, roles: ['Software Engineer Intern'] }).expect(200);
+    const saved = env.SERPAPI_API_KEY;
+    env.SERPAPI_API_KEY = 'k';
+    try {
+      const http = fakeHttp({ 'serpapi.com': { error: 'Your account has run out of searches.' }, frankfurter: { rates: { INR: 93 } } });
+      const history = await startSearch(new mongoose.Types.ObjectId(id), { sources: ['wellfound'] }, { http });
+      const done = await waitFor(async () => {
+        const h = await SearchHistory.findById(history._id).lean();
+        return h?.status === 'completed' ? h : null;
+      });
+      const wf = done.sources.find((x) => x.key === 'wellfound')!;
+      expect(wf.status).toBe('skipped');
+      expect(wf.error).toMatch(/^Live search unavailable \(Rate limit reached.*Search links were added instead\.$/);
+      expect(wf.externalLinks.length).toBeGreaterThan(0);
+    } finally {
+      env.SERPAPI_API_KEY = saved;
+    }
   });
 });
 
