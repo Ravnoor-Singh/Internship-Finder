@@ -127,11 +127,14 @@ The app shows each source's **verified** state. It comes from real requests to t
 | Status | Meaning |
 |---|---|
 | **Searchable** | Returned real listings in a verified request (a search or "Test connection") |
-| **Not tested** | Implemented and ready, but not queried yet, or connected without returning listings yet |
+| **No results** | The last real request worked but returned no listings (for example, Google has not indexed a board's postings for that query) |
+| **Not tested** | Implemented and ready, but not queried yet |
+| **Rate limited** | The provider refused more requests for now, or the monthly quota is used up. Cached results and search links are used meanwhile |
+| **Login required** | The site needs a login (Handshake, AICTE), so it is never searched automatically. Search links open it for you to sign in |
 | **Needs API key** | Implemented, but the server is missing a key it needs. For Internshala, LinkedIn, Indeed and Glassdoor this means the Google Jobs key is not set yet |
 | **External search** | No permitted direct access. Opens targeted search links; listings are not imported |
 | **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
-| **Unavailable** | Failed 3 times in a row |
+| **Temporarily unavailable** | Failed 3 times in a row |
 
 The **Job sources** page shows a health table (status, last successful search, results), a **Test connection** button per source and **Refresh sources** to test them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
 

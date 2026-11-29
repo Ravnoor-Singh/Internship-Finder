@@ -9,7 +9,16 @@ import { buildSearchQuery } from './queryBuilder.js';
  * Accurate integration states. A source is only "searchable" after a real
  * call to the provider returned listings; having an adapter file is not enough.
  */
-export type SourceStatus = 'searchable' | 'needs_key' | 'external' | 'unavailable' | 'error' | 'not_tested';
+export type SourceStatus =
+  | 'searchable'
+  | 'no_results'
+  | 'needs_key'
+  | 'external'
+  | 'login_required'
+  | 'rate_limited'
+  | 'unavailable'
+  | 'error'
+  | 'not_tested';
 
 /** After this many failed runs in a row a source is shown as unavailable. */
 export const UNAVAILABLE_AFTER = 3;
@@ -65,6 +74,9 @@ export function sourceStatus(
       }
       return { status: best.st.status, note: `Listings arrive through ${best.c.name}. ${best.st.note}` };
     }
+    if (a.loginRequired) {
+      return { status: 'login_required', note: 'The site needs a login, so we never search it automatically. The search links open it for you to sign in; its listings are not imported.' };
+    }
     return { status: 'external', note: 'Opens a targeted search on the website itself. Its listings are not imported into your dashboard.' };
   }
   const missing = missingCredentials(a);
@@ -74,13 +86,20 @@ export function sourceStatus(
   }
   if (h.lastStatus === 'error') {
     const failures = h.consecutiveFailures ?? 1;
+    if (h.lastErrorKind === 'rate_limit') {
+      return { status: 'rate_limited', note: `${h.lastError ?? 'The provider is rate limiting requests.'} Searches use cached results or search links until it recovers.` };
+    }
     if (failures >= UNAVAILABLE_AFTER) {
       return { status: 'unavailable', note: `Failed ${failures} times in a row. Last error: ${h.lastError ?? 'unknown'}` };
     }
     return { status: 'error', note: h.lastError ?? 'The last request failed.' };
   }
-  if (h.lastResultsAt) return { status: 'searchable', note: 'Returned real listings in a verified request.' };
-  return { status: 'not_tested', note: 'Connected, but it has not returned any listings yet.' };
+  if ((h.lastCount ?? 0) > 0) return { status: 'searchable', note: 'Returned real listings in its last request.' };
+  // The request worked but found nothing (e.g. Google has not indexed the board's postings for this query).
+  return {
+    status: 'no_results',
+    note: h.lastResultsAt ? 'Connected. Its last request found no listings; earlier requests did.' : 'Connected, but it has not returned any listings yet.',
+  };
 }
 
 /** Turns any adapter failure into a clear, key-free message. */

@@ -73,6 +73,10 @@ export interface SourceAdapter {
    * this platform's listings (marked with `via`), so they can appear in-app.
    */
   coveredBy?: string[];
+  /** External platforms only: the site needs a login to search or view listings. */
+  loginRequired?: boolean;
+  /** How it is accessed, when the mode alone does not say it (e.g. "Aggregator API"). */
+  method?: string;
   internshipFocused?: boolean;
   isConfigured(): boolean;
   search?(q: SearchQuery, ctx: SourceContext): Promise<RawJob[]>;

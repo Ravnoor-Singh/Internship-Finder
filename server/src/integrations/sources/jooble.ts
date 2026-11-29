@@ -23,6 +23,7 @@ export const jooble: SourceAdapter = {
   name: 'Jooble',
   homepage: 'https://jooble.org/',
   mode: 'api',
+  method: 'Aggregator API',
   description: 'Worldwide job aggregator API.',
   accessNotes: 'Official REST API. Requires JOOBLE_API_KEY (request one at jooble.org/api/about).',
   requiresCredentials: ['JOOBLE_API_KEY'],

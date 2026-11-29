@@ -43,6 +43,7 @@ export const adzuna: SourceAdapter = {
   name: 'Adzuna',
   homepage: 'https://www.adzuna.com/',
   mode: 'api',
+  method: 'Aggregator API',
   description: 'Job search API covering India, UK, Germany, Netherlands, France, Singapore, Switzerland, US, Canada and more.',
   accessNotes: 'Official API. Requires ADZUNA_APP_ID and ADZUNA_APP_KEY (free developer keys from developer.adzuna.com). Adzuna-estimated salaries are ignored; only advertised pay is used.',
   requiresCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'],

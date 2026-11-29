@@ -265,7 +265,9 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.adzuna).toMatchObject({ status: 'needs_key', missingCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'] });
     // LinkedIn listings would come in through Google Jobs, which has no key here.
     expect(byKey.linkedin).toMatchObject({ status: 'needs_key', mode: 'external', missingCredentials: ['SERPAPI_API_KEY'], coveredBy: ['googlejobs'] });
-    expect(byKey.handshake).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
+    expect(byKey.handshake).toMatchObject({ status: 'login_required', runnable: false, method: 'External search (login required)' });
+    expect(byKey.wellfound.method).toBe('Public search discovery (SerpApi)');
+    expect(byKey.googlejobs.method).toBe('Aggregator API');
     // The startup boards are live sources now; without a key they need one, and keep their search links.
     expect(byKey.wellfound).toMatchObject({ status: 'needs_key', mode: 'api', runnable: false, missingCredentials: ['SERPAPI_API_KEY'] });
     expect((byKey.wellfound.externalLinks as unknown[]).length).toBeGreaterThan(0);
@@ -304,8 +306,11 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(ok.samples[0].applyUrl).toMatch(/^https:\/\/remotive\.com\//);
     const { UpstreamError } = await import('../src/utils/http.js');
     const bad = await testSource(remotive, { http: fakeHttp({ 'remotive.com': new UpstreamError('HTTP 429 from remotive.com', 'rate_limit', 429) }) });
-    expect(bad.status).toBe('error');
+    expect(bad.status).toBe('rate_limited');
     expect(bad.error).toMatch(/Rate limit reached/);
+    // A request that works but finds nothing is "No results", not "Searchable".
+    const empty = await testSource(remotive, { http: fakeHttp({ 'remotive.com': { jobs: [] } }) });
+    expect(empty).toMatchObject({ status: 'no_results', count: 0 });
   });
 
   it('lists matches with scores, filters and sorting', async () => {
@@ -482,6 +487,17 @@ describe('SerpApi startup boards', () => {
     } finally {
       env.SERPAPI_API_KEY = saved;
     }
+  });
+});
+
+describe('listing URL safety', () => {
+  it('never stores javascript: or data: links from a provider', async () => {
+    const base = { externalId: 'u1', title: 'Frontend Intern', company: 'Safe Co', description: 'React internship.', location: 'Remote' };
+    expect(await upsertJob({ ...base, applyUrl: 'javascript:alert(1)' }, 'remotive', 'Remotive')).toBeNull();
+    expect(await upsertJob({ ...base, externalId: 'u2', applyUrl: 'data:text/html,hi' }, 'remotive', 'Remotive')).toBeNull();
+    const r = await upsertJob({ ...base, externalId: 'u3', applyUrl: 'https://safe.example/jobs/1', sourceUrl: 'javascript:alert(1)' }, 'remotive', 'Remotive');
+    const job = await Job.findById(r!.job._id).lean();
+    expect(job!.sources[0].url).toBe('https://safe.example/jobs/1');
   });
 });
 

@@ -162,7 +162,7 @@ export interface SourceInfo {
   coveredBy: string[];
 }
 
-export type SourceStatus = 'searchable' | 'needs_key' | 'external' | 'unavailable' | 'error' | 'not_tested';
+export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';
 
 export interface SourceTestResult {
   key: string;

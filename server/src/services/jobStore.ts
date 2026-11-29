@@ -55,7 +55,8 @@ export function normaliseRaw(raw: RawJob, sourceKey: string, sourceName: string)
     sourceRef: {
       source: sourceKey,
       sourceName: raw.via ? `${sourceName} · via ${raw.via}` : sourceName,
-      url: raw.sourceUrl ?? raw.applyUrl,
+      // Only http(s) links are stored (never javascript: or data: URLs from a provider).
+      url: raw.sourceUrl && isHttpUrl(raw.sourceUrl) ? raw.sourceUrl : raw.applyUrl,
       externalId: raw.externalId,
     },
   };

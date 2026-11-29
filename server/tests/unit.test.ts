@@ -4,7 +4,7 @@ import { analyzeResume } from '../src/services/resumeAnalyzer.js';
 import { parseLocation, acceptsCountry } from '../src/utils/geo.js';
 import { parseStipend, looksLikeInternship, inferExperienceLevel, inferWorkMode, parseRelativeDate } from '../src/utils/jobParse.js';
 import { matchJob, type MatchPreferences, type MatchProfile, type MatchableJob } from '../src/services/matchingService.js';
-import { buildSearchQuery } from '../src/services/queryBuilder.js';
+import { buildSearchQuery, searchPhraseOfRole } from '../src/services/queryBuilder.js';
 import { setRatesForTest } from '../src/services/fxService.js';
 import { computeNextRun } from '../src/services/scheduler.js';
 import { canonicalizeUrl } from '../src/utils/text.js';
@@ -111,7 +111,11 @@ describe('search query builder', () => {
     });
     expect(q.variants).toEqual(expect.arrayContaining(['MERN Developer Intern', 'Full Stack Developer Intern', 'React Developer Intern', 'Junior Full Stack Developer']));
     expect(q.titleTerms).toEqual(expect.arrayContaining(['mern stack', 'full stack', 'react']));
-    expect(q.queries[0]).toBe('MERN Stack');
+    // Search phrases keep "developer"/"engineer": "MERN Stack Developer", never just "MERN Stack" or "Software".
+    expect(q.queries[0]).toBe('MERN Stack Developer');
+    for (const [role, phrase] of [['Software Engineer Intern', 'Software Engineer'], ['Full Stack Developer Intern', 'Full Stack Developer'], ['Junior Backend Developer', 'Backend Developer'], ['AI/ML Intern', 'AI/ML'], ['Frontend Developer (Internship)', 'Frontend Developer']]) {
+      expect(searchPhraseOfRole(role)).toBe(phrase);
+    }
     expect(q.internshipFocus).toBe(true);
     expect(q.remote).toBe(true);
   });

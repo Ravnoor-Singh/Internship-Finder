@@ -59,6 +59,7 @@ export const googlejobs: SourceAdapter = {
   name: 'Google Jobs (SerpAPI)',
   homepage: 'https://serpapi.com/google-jobs-api',
   mode: 'api',
+  method: 'Aggregator API',
   description: 'Searches Google Jobs through SerpAPI, which surfaces listings from LinkedIn, Indeed, Glassdoor, Naukri, company career sites and more.',
   accessNotes: 'Permitted search provider. Requires SERPAPI_API_KEY. Each result keeps the original apply links Google returns.',
   requiresCredentials: ['SERPAPI_API_KEY'],
