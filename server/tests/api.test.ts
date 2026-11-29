@@ -239,7 +239,7 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.remoteok.error).toMatch(/503/);
     expect(byKey.remotive.status).toBe('ok');
     expect(byKey.himalayas.found).toBe(1);
-    expect(byKey.internshala.status).toBe('external');
+    expect(byKey.internshala.status).toBe('external'); // its search links are still added
     expect(byKey.internshala.externalLinks.length).toBeGreaterThan(0);
     expect(byKey.googlejobs.status).toBe('skipped');
     expect(byKey.googlejobs.error).toMatch(/SERPAPI_API_KEY/);
@@ -265,7 +265,8 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.adzuna).toMatchObject({ status: 'needs_key', missingCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'] });
     // LinkedIn listings would come in through Google Jobs, which has no key here.
     expect(byKey.linkedin).toMatchObject({ status: 'needs_key', mode: 'external', missingCredentials: ['SERPAPI_API_KEY'], coveredBy: ['googlejobs'] });
-    expect(byKey.internshala).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
+    expect(byKey.wellfound).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
+    expect(byKey.internshala).toMatchObject({ status: 'needs_key', runnable: false, coveredBy: ['googlejobs'] });
     // Never queried in this test run, so it must not claim to work.
     expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
     // Secrets never reach the client.

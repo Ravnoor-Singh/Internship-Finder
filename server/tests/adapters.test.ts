@@ -155,6 +155,16 @@ describe('source adapters (mocked responses)', () => {
       expect(jobs[1]).toMatchObject({ via: 'Indeed', applyUrl: 'https://in.indeed.com/viewjob?jk=abc', workMode: 'remote' });
       expect(http.calls[0]).toContain('engine=google_jobs');
     });
+    it('Google Jobs never prefers an unrelated re-posting site over the original listing', async () => {
+      const { bestApplyLink } = await import('../src/integrations/sources/googlejobs.js');
+      const opts = [
+        { title: 'Some Blog', link: 'https://applynow.example-free-host.me/blogs/web-intern' },
+        { title: 'Internshala', link: 'https://internshala.com/internship/detail/web-intern-123' },
+      ];
+      expect(bestApplyLink(opts, 'Digital Ipsum', 'Internshala')).toBe('https://internshala.com/internship/detail/web-intern-123');
+      expect(bestApplyLink([...opts, { title: 'Digital Ipsum', link: 'https://digitalipsum.example/careers/1' }], 'Digital Ipsum', 'Internshala')).toBe('https://digitalipsum.example/careers/1');
+      expect(bestApplyLink(opts, 'Digital Ipsum', undefined)).toBe(opts[0].link); // nothing better known: Google's first option
+    });
     it('Adzuna uses advertised salaries only', async () => {
       const jobs = await adzuna.search!({ ...q, countries: ['United Kingdom'] }, { http: fakeHttp({ 'api.adzuna.com': fx.adzunaFixture }) });
       expect(jobs[0]).toMatchObject({ company: 'Tyrell', countries: ['United Kingdom'] });
@@ -179,17 +189,17 @@ describe('source adapters (mocked responses)', () => {
     expect(sourceName('jobicy')).toBe('Jobicy');
   });
 
-  it('LinkedIn, Indeed and Glassdoor follow the status of the aggregator that covers them', async () => {
+  it('Internshala, LinkedIn, Indeed and Glassdoor follow the status of the aggregator that covers them', async () => {
     const { sourceStatus, coverageMissingCredentials } = await import('../src/services/sourceHealth.js');
     const { selectAdapters } = await import('../src/services/searchService.js');
     const linkedin = externalSources.find((s) => s.key === 'linkedin')!;
-    for (const k of ['linkedin', 'indeed', 'glassdoor']) expect(externalSources.find((s) => s.key === k)!.coveredBy).toEqual(['googlejobs']);
+    for (const k of ['internshala', 'linkedin', 'indeed', 'glassdoor']) expect(externalSources.find((s) => s.key === k)!.coveredBy).toEqual(['googlejobs']);
     // No key: "needs API key", and the links stay as a fallback.
     expect(sourceStatus(linkedin)).toMatchObject({ status: 'needs_key', note: expect.stringContaining('SERPAPI_API_KEY') });
     expect(coverageMissingCredentials(linkedin)).toEqual(['SERPAPI_API_KEY']);
     expect(linkedin.externalLinks!(q).length).toBeGreaterThan(0);
     // Platforms no aggregator covers stay link-only.
-    expect(sourceStatus(externalSources.find((s) => s.key === 'internshala')!).status).toBe('external');
+    expect(sourceStatus(externalSources.find((s) => s.key === 'wellfound')!).status).toBe('external');
     // Choosing LinkedIn also runs Google Jobs.
     expect(selectAdapters(['linkedin']).map((a) => a.key)).toEqual(['googlejobs', 'linkedin']);
 

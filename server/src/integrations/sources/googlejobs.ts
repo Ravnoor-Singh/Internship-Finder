@@ -25,11 +25,33 @@ interface SerpJob {
   apply_options?: { title: string; link: string }[];
 }
 
-/** Picks the most "original" apply link: employer site first, then well-known boards. */
-function bestApplyLink(opts: SerpJob['apply_options'] = []): string | undefined {
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Picks the most "original" apply link. Google lists the employer's own page
+ * and the boards that carry the listing, but also unrelated re-posting sites,
+ * so we never just take "any link that is not a big board":
+ * 1. the employer's own page (an option named after the company),
+ * 2. the platform Google credits the listing to ("via Internshala"),
+ * 3. Google's first option.
+ */
+export function bestApplyLink(opts: SerpJob['apply_options'] = [], company = '', via?: string): string | undefined {
   if (!opts.length) return undefined;
-  const boards = /linkedin|indeed|glassdoor|ziprecruiter|monster|naukri|foundit|internshala|wellfound|simplyhired|talent\.com|jooble|bebee/i;
-  return (opts.find((o) => !boards.test(o.link)) ?? opts[0]).link;
+  const c = squash(company);
+  const employer = c.length >= 3 ? opts.find((o) => squash(o.title ?? '') === c || squash(o.title ?? '').startsWith(c)) : undefined;
+  if (employer) return employer.link;
+  if (via) {
+    const credited = opts.find((o) => platformName(o.title) === via || platformName(hostOf(o.link)) === via);
+    if (credited) return credited.link;
+  }
+  return opts[0].link;
 }
 
 export const googlejobs: SourceAdapter = {
@@ -62,7 +84,8 @@ export const googlejobs: SourceAdapter = {
         for (const j of data.jobs_results ?? []) {
           if (seen.has(j.job_id)) continue;
           seen.add(j.job_id);
-          const applyUrl = bestApplyLink(j.apply_options) ?? j.share_link;
+          const via = platformName(j.via);
+          const applyUrl = bestApplyLink(j.apply_options, j.company_name, via) ?? j.share_link;
           if (!applyUrl) continue;
           const ext = j.detected_extensions ?? {};
           const postedAt = parseRelativeDate(ext.posted_at);
@@ -91,7 +114,7 @@ export const googlejobs: SourceAdapter = {
             postedAt,
             applyUrl,
             sourceUrl: j.share_link ?? applyUrl,
-            via: platformName(j.via),
+            via,
           });
         }
       }
