@@ -490,6 +490,20 @@ describe('SerpApi startup boards', () => {
   });
 });
 
+describe('listing corrections', () => {
+  it('takes the corrected company when the same source re-delivers its own listing', async () => {
+    const base = { externalId: 'g:https://welcometothejungle.com/en/companies/runna/jobs/x', title: 'Full Stack Engineer Intern (Growth)', applyUrl: 'https://www.welcometothejungle.com/en/companies/runna/jobs/x', description: 'Join Runna.', location: 'London' };
+    const first = await upsertJob({ ...base, company: 'Internship in London' }, 'welcometothejungle', 'Welcome to the Jungle');
+    const again = await upsertJob({ ...base, company: 'Runna' }, 'welcometothejungle', 'Welcome to the Jungle');
+    expect(again!.created).toBe(false);
+    const job = await Job.findById(first!.job._id).lean();
+    expect(job).toMatchObject({ company: 'Runna', title: 'Full Stack Engineer Intern (Growth)' });
+    // Another source merging into a job never renames it.
+    await upsertJob({ ...base, externalId: 'other-1', company: 'Runna Ltd' }, 'simplify', 'Simplify');
+    expect((await Job.findById(first!.job._id).lean())!.company).toBe('Runna');
+  });
+});
+
 describe('listing URL safety', () => {
   it('never stores javascript: or data: links from a provider', async () => {
     const base = { externalId: 'u1', title: 'Frontend Intern', company: 'Safe Co', description: 'React internship.', location: 'Remote' };
