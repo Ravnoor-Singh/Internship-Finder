@@ -54,7 +54,9 @@ export async function ensureDatabase(): Promise<void> {
     return;
   }
   if (!reconnecting) {
-    logger.warn(`MongoDB connection is ${state === 3 ? 'closing' : 'down'}; reconnecting`);
+    const msg = connectionMessage(state, lastUri !== null);
+    if (msg.level === 'warn') logger.warn(msg.text);
+    else logger.info(msg.text);
     reconnecting = (async () => {
       if (state === 3) await mongoose.connection.asPromise().catch(() => undefined);
       await connectDatabase(lastUri ?? undefined);
@@ -63,6 +65,16 @@ export async function ensureDatabase(): Promise<void> {
     });
   }
   await reconnecting;
+}
+
+/**
+ * What to log before (re)connecting. A fresh instance's first connection is
+ * routine (info); only a connection that had worked and then dropped is a
+ * warning, so real drops stand out in the logs.
+ */
+export function connectionMessage(state: number, hadConnection: boolean): { level: 'info' | 'warn'; text: string } {
+  if (!hadConnection) return { level: 'info', text: 'Connecting to MongoDB' };
+  return { level: 'warn', text: `MongoDB connection ${state === 3 ? 'is closing' : 'dropped'}; reconnecting` };
 }
 
 export async function disconnectDatabase(): Promise<void> {

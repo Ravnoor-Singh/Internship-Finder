@@ -907,7 +907,9 @@ describe('Job sources dashboard dates', () => {
   beforeAll(async () => {
     ({ summarizeSourceChecks: summarize } = await import('../../client/src/lib/sourceChecks.js'));
   });
-  const t = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  // One fixed clock for the whole test, so the same offset always gives the same timestamp.
+  const now = Date.now();
+  const t = (min: number) => new Date(now - min * 60_000).toISOString();
 
   it('separates the last check, the last listings and a failed attempt', () => {
     expect(summarize({ mode: 'api', lastStatus: 'ok', lastRunAt: t(5), lastSuccessAt: t(5) })).toEqual({ kind: 'checked', lastCheckedAt: t(5) }); // worked, no listings
