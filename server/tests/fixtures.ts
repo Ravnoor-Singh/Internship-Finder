@@ -251,5 +251,7 @@ export const waasOrganicFixture = {
     { title: 'Software Engineer Intern (6 months, PPO opportunity) at ...', link: 'https://www.workatastartup.com/jobs/124308', snippet: 'Six month internship.' },
     { title: 'Software Engineering Intern (Summer 2020) at Candle', link: 'https://www.workatastartup.com/jobs/80438', snippet: 'Summer internship.' },
     { title: 'Internships at Y Combinator Companies', link: 'https://www.workatastartup.com/internships/', snippet: 'Find internships' },
+    // Not an internship: only the snippet mentions interns.
+    { title: 'Full Stack Engineer at Ohm', link: 'https://www.workatastartup.com/jobs/100834', snippet: 'Full-time role. You will work with our engineering team and mentor interns.' },
   ],
 };

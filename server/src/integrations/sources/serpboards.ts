@@ -179,7 +179,9 @@ function fromOrganic(def: BoardDef, r: SerpOrganicResult): RawJob | null {
   if (!onDomain(r.link, def.domains) || !def.posting.test(pathOf(r.link))) return null;
   const parsed = parseResultTitle(r.title, def.name, def.domains);
   const snippet = decodeEntities(r.snippet ?? '');
-  if (!looksLikeInternship(parsed.title, snippet)) return null;
+  // The title must say it is an internship. A snippet can mention interns on a
+  // non-intern posting ("Full Stack Engineer ... mentor our interns").
+  if (!looksLikeInternship(parsed.title)) return null;
   const slug = def.companyFromPath ? pathOf(r.link).match(def.companyFromPath)?.[1] : undefined;
   const company = parsed.company || (slug ? titleCase(slug) : '');
   // Without a company we cannot show or deduplicate the listing reliably.
