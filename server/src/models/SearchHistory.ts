@@ -14,6 +14,12 @@ const sourceRunSchema = new Schema(
     error: String,
     durationMs: Number,
     externalLinks: { type: [{ label: String, url: String, _id: false }], default: [] },
+    /** What the source searched ("role · country"), left out for its request budget, or could not serve. */
+    coverage: {
+      searched: { type: [String], default: undefined },
+      skipped: { type: [String], default: undefined },
+      unsupported: { type: [String], default: undefined },
+    },
   },
   { _id: false },
 );

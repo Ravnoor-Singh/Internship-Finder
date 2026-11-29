@@ -44,8 +44,17 @@ export interface SearchQuery {
   postedWithinDays: number;
 }
 
+/** What a provider searched for one user search, and what it left out (budget or unsupported). */
+export interface SearchCoverage {
+  searched: string[];
+  skipped: string[];
+  unsupported: string[];
+}
+
 export interface SourceContext {
   http: HttpClient;
+  /** Receives the provider's search coverage, when the caller wants it (search runs do). */
+  report?: (coverage: SearchCoverage) => void;
 }
 
 export type SourceMode = 'api' | 'feed' | 'external';

@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { JobSource, SearchHistory } from '../models/index.js';
 import { currentUser } from '../middleware/auth.js';
 import pLimit from 'p-limit';
-import { badRequest, notFound } from '../utils/errors.js';
+import { notFound } from '../utils/errors.js';
 import { http } from '../utils/http.js';
 import { sourceStatus, testSource, type TestResult } from '../services/sourceHealth.js';
 import { isSearchRunning, sourceCatalog, startSearch } from '../services/searchService.js';
@@ -84,7 +84,7 @@ export async function deleteSearch(req: Request, res: Response) {
 export async function testSourceConnection(req: Request, res: Response) {
   const adapter = ADAPTERS.find((a) => a.key === req.params.key);
   if (!adapter) throw notFound('Unknown source');
-  if (adapter.mode === 'external') throw badRequest(`${adapter.name} has no direct integration to test. It opens search links on the website instead.`);
+  // Link-only sources are not called: their generated search links are checked instead.
   res.json({ result: await testSource(adapter, { http }) });
 }
 

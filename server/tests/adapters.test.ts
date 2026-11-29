@@ -3,7 +3,7 @@
  * field mapping and filtering only – they are not real search results.
  * Live checks against the real APIs are in scripts/live-sources.ts.
  */
-import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { describe, expect, it, beforeAll, afterAll, beforeEach } from 'vitest';
 import { remotive } from '../src/integrations/sources/remotive.js';
 import { remoteok } from '../src/integrations/sources/remoteok.js';
 import { himalayas } from '../src/integrations/sources/himalayas.js';
@@ -14,6 +14,7 @@ import { adzuna } from '../src/integrations/sources/adzuna.js';
 import { jooble } from '../src/integrations/sources/jooble.js';
 import { externalSources } from '../src/integrations/sources/external.js';
 import { boardSources, namesPastSeason, parseResultTitle } from '../src/integrations/sources/serpboards.js';
+import { clearSerpMemory } from '../src/integrations/sources/serpapi.js';
 import { ADAPTERS } from '../src/integrations/sources/index.js';
 import { buildSearchQuery } from '../src/services/queryBuilder.js';
 import { env } from '../src/config/env.js';
@@ -223,6 +224,8 @@ describe('source adapters (mocked responses)', () => {
     const saved = env.SERPAPI_API_KEY;
     beforeAll(() => { env.SERPAPI_API_KEY = 'k'; });
     afterAll(() => { env.SERPAPI_API_KEY = saved; });
+    // SerpApi answers are cached in memory per instance; each test starts from an empty cache.
+    beforeEach(() => clearSerpMemory());
     const routes = () => ({
       'engine=google_jobs': fx.boardJobsFixture,
       'site%3Awellfound.com': fx.wellfoundOrganicFixture,
@@ -253,9 +256,12 @@ describe('source adapters (mocked responses)', () => {
       expect(jobs[1]).toMatchObject({ location: 'San Francisco', applyUrl: 'https://wellfound.com/jobs/4329761-software-engineer-internship', description: expect.stringContaining('React') });
       expect(jobs[1].postedAt).toBeInstanceOf(Date);
       expect(jobs[2].workMode).toBe('remote');
-      // One Google Jobs call and one site search, both "intern" queries.
-      expect(http.calls).toHaveLength(2);
+      // Both roles are searched: one Google Jobs call and one site search per role, all "intern" queries.
+      expect(http.calls).toHaveLength(4);
+      expect(new Set(http.calls).size).toBe(4);
       expect(http.calls.every((u) => /intern/i.test(decodeURIComponent(u)))).toBe(true);
+      expect(http.calls.some((u) => decodeURIComponent(u.replace(/\+/g, ' ')).includes('Full Stack Developer'))).toBe(true);
+      expect(http.calls.some((u) => decodeURIComponent(u.replace(/\+/g, ' ')).includes('Software Engineer'))).toBe(true);
     });
 
     it('Y Combinator reads Work at a Startup postings and skips listing pages, cut-off names and past seasons', async () => {
@@ -266,7 +272,9 @@ describe('source adapters (mocked responses)', () => {
         ['Full Stack Software Engineering Intern', 'RetailReady'],
       ]);
       expect(jobs[1].workMode).toBe('onsite');
-      expect(http.calls.filter((u) => u.includes('engine=google&'))).toHaveLength(1); // workatastartup.com only
+      // workatastartup.com only, once per role (2 roles)
+      expect(http.calls.filter((u) => u.includes('engine=google&'))).toHaveLength(2);
+      expect(http.calls.filter((u) => u.includes('engine=google&')).every((u) => u.includes('site%3Aworkatastartup.com'))).toBe(true);
     });
 
     it('HiringCafe takes its listing from Google Jobs and drops tracking parameters', async () => {
@@ -291,11 +299,14 @@ describe('source adapters (mocked responses)', () => {
       expect(await board('startupjobs').search!(q, { http })).toEqual([]);
     });
 
-    it('every board sends the same Google Jobs request, so one cached response serves all five', async () => {
+    it('every board sends the same Google Jobs request, so one SerpApi call serves all five', async () => {
       const http = fakeHttp(routes());
-      for (const b of boardSources) await b.search!(q, { http });
+      // Run all five at once, as a search does: the identical request is shared, not repeated.
+      await Promise.all(boardSources.map((b) => b.search!(q, { http })));
+      // One call per role x country (2 roles, 1 country), not one per board.
       const jobsCalls = http.calls.filter((u) => u.includes('engine=google_jobs'));
-      expect(new Set(jobsCalls).size).toBe(1);
+      expect(jobsCalls).toHaveLength(2);
+      expect(new Set(jobsCalls).size).toBe(2);
     });
 
     it('reports a used-up quota as a rate limit', async () => {

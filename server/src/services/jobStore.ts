@@ -3,6 +3,8 @@ import type { RawJob } from '../integrations/sources/types.js';
 import { canonicalizeUrl, escapeRegex, isHttpUrl, jaccard, normalizeForKey, summarize } from '../utils/text.js';
 import { extractSkills } from './skills.js';
 import { inferDuration, inferExperienceText } from '../utils/jobParse.js';
+import { cleanListingUrl, listingUrlProblem } from '../utils/listingUrl.js';
+import { logger } from '../utils/logger.js';
 
 /** Phrases that describe the role itself as an internship (not just mentioning internships). */
 export const DESCRIBED_AS_INTERNSHIP =
@@ -18,11 +20,12 @@ export function fingerprintOf(company: string, title: string): string {
 
 /** Turns an adapter result into the fields we store for a Job. */
 export function normaliseRaw(raw: RawJob, sourceKey: string, sourceName: string) {
+  const applyUrl = cleanListingUrl(raw.applyUrl);
   const description = (raw.description ?? '').slice(0, 20000);
   const skills = extractSkills(`${raw.title}\n${(raw.tags ?? []).join(', ')}\n${description}`);
   return {
     fingerprint: fingerprintOf(raw.company, raw.title),
-    canonicalUrl: canonicalizeUrl(raw.applyUrl),
+    canonicalUrl: canonicalizeUrl(applyUrl),
     title: raw.title.slice(0, 300),
     company: raw.company.slice(0, 200),
     companyLogo: raw.companyLogo && isHttpUrl(raw.companyLogo) ? raw.companyLogo : undefined,
@@ -51,12 +54,12 @@ export function normaliseRaw(raw: RawJob, sourceKey: string, sourceName: string)
     tags: (raw.tags ?? []).slice(0, 30),
     postedAt: raw.postedAt,
     deadline: raw.deadline,
-    applyUrl: raw.applyUrl,
+    applyUrl,
     sourceRef: {
       source: sourceKey,
       sourceName: raw.via ? `${sourceName} · via ${raw.via}` : sourceName,
       // Only http(s) links are stored (never javascript: or data: URLs from a provider).
-      url: raw.sourceUrl && isHttpUrl(raw.sourceUrl) ? raw.sourceUrl : raw.applyUrl,
+      url: raw.sourceUrl && isHttpUrl(raw.sourceUrl) ? cleanListingUrl(raw.sourceUrl) : applyUrl,
       externalId: raw.externalId,
     },
   };
@@ -64,18 +67,32 @@ export function normaliseRaw(raw: RawJob, sourceKey: string, sourceName: string)
 
 type Normalised = ReturnType<typeof normaliseRaw>;
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
 /** Finds an existing job that is the same posting (same URL, same source id, or same company+title with similar text). */
 export async function findDuplicate(n: Normalised): Promise<JobDoc | null> {
-  const byId = await Job.findOne({ 'sources.source': n.sourceRef.source, 'sources.externalId': n.sourceRef.externalId });
+  // $elemMatch: source and id must match in the same entry of `sources`, not in two different ones.
+  const byId = await Job.findOne({ sources: { $elemMatch: { source: n.sourceRef.source, externalId: n.sourceRef.externalId } } });
   if (byId) return byId;
   const byUrl = await Job.findOne({ canonicalUrl: n.canonicalUrl });
   if (byUrl) return byUrl;
   const candidates = await Job.find({ fingerprint: n.fingerprint }).limit(10);
   for (const c of candidates) {
-    // Same company + title: treat as duplicate unless descriptions clearly differ
-    // (e.g. two different internships with identical generic titles in different cities).
-    const sameLocation = !c.location || !n.location || normalizeForKey(c.location) === normalizeForKey(n.location);
     const sim = c.description && n.description ? jaccard(c.description, n.description) : 1;
+    // Two different links on the same site are two postings (e.g. /jobs/1 and /jobs/3), unless the text matches.
+    if (c.canonicalUrl && hostOf(c.canonicalUrl) === hostOf(n.canonicalUrl)) {
+      if (sim >= 0.45) return c;
+      continue;
+    }
+    // Same company + title found through different sites: the same posting, unless descriptions clearly
+    // differ (e.g. two different internships with identical generic titles in different cities).
+    const sameLocation = !c.location || !n.location || normalizeForKey(c.location) === normalizeForKey(n.location);
     if (sameLocation || sim >= 0.45) return c;
   }
   return null;
@@ -86,10 +103,40 @@ export interface UpsertResult {
   created: boolean;
 }
 
+/**
+ * Upserts that could refer to the same job (same link, same company+title, same
+ * source id) run one after another in this instance. Sources are searched in
+ * parallel, so without this two of them finding the same posting at once could
+ * both miss each other's insert and create two copies.
+ */
+const pending = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
+  const before = keys.map((k) => pending.get(k)).filter(Boolean) as Promise<unknown>[];
+  const run = Promise.allSettled(before).then(fn);
+  const done = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  for (const k of keys) pending.set(k, done);
+  void done.then(() => {
+    for (const k of keys) if (pending.get(k) === done) pending.delete(k);
+  });
+  return run;
+}
+
 /** Inserts or merges a listing, keeping every known source reference. */
 export async function upsertJob(raw: RawJob, sourceKey: string, sourceName: string): Promise<UpsertResult | null> {
-  if (!raw.title?.trim() || !raw.company?.trim() || !isHttpUrl(raw.applyUrl)) return null;
+  if (!raw.title?.trim() || !raw.company?.trim()) return null;
+  const problem = listingUrlProblem(raw.applyUrl);
+  if (problem) {
+    logger.info(`Skipping a ${sourceKey} listing: ${problem}`);
+    return null;
+  }
   const n = normaliseRaw(raw, sourceKey, sourceName);
+  return oneAtATime([`url:${n.canonicalUrl}`, `fp:${n.fingerprint}`, `id:${sourceKey}|${raw.externalId}`], () => upsertNormalised(n, sourceKey));
+}
+
+async function upsertNormalised(n: ReturnType<typeof normaliseRaw>, sourceKey: string): Promise<UpsertResult> {
   const existing = await findDuplicate(n);
   const now = new Date();
   if (!existing) {

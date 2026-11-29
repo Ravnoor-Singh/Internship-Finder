@@ -292,7 +292,9 @@ describe('discovery, matching, dashboard and tracking', () => {
   });
 
   it('tests a single source connection and refuses external-only or unknown sources', async () => {
-    await agent.post('/api/sources/internshala/test').expect(400);
+    // A link-only source is not called: its generated search links are checked instead.
+    const links = await agent.post('/api/sources/handshake/test').expect(200);
+    expect(links.body.result).toMatchObject({ status: 'login_required', count: 0, linkCheck: { valid: 1, total: 1, invalid: [] } });
     await agent.post('/api/sources/not-a-source/test').expect(404);
     await agent.post('/api/sources/jobicy/test').expect(404); // removed source
     const keyed = await agent.post('/api/sources/googlejobs/test').expect(200);
@@ -482,11 +484,155 @@ describe('SerpApi startup boards', () => {
       });
       const wf = done.sources.find((x) => x.key === 'wellfound')!;
       expect(wf.status).toBe('skipped');
-      expect(wf.error).toMatch(/^Live search unavailable \(Rate limit reached.*Search links were added instead\.$/);
+      expect(wf.error).toMatch(/^Live search unavailable \(Monthly search quota used up \(SerpApi\).*Search links were added instead\.$/);
       expect(wf.externalLinks.length).toBeGreaterThan(0);
     } finally {
       env.SERPAPI_API_KEY = saved;
     }
+  });
+});
+
+describe('SerpApi cache and cross-instance coordination (MongoDB)', () => {
+  const okBody = { jobs_results: [{ job_id: 'x1', title: 'Software Engineer Intern' }] };
+  const slowHttp = (reply: () => unknown, delayMs = 0) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      http: {
+        async getJson<T>(url: string) {
+          calls.push(url);
+          if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+          const v = reply();
+          if (v instanceof Error) throw v;
+          return v as T;
+        },
+        async getText() { return ''; },
+        async postJson<T>() { return {} as T; },
+      },
+    };
+  };
+  let env: typeof import('../src/config/env.js')['env'];
+  let serp: typeof import('../src/integrations/sources/serpapi.js');
+  let ApiCache: typeof import('../src/models/index.js')['ApiCache'];
+  let saved = '';
+  beforeAll(async () => {
+    ({ env } = await import('../src/config/env.js'));
+    serp = await import('../src/integrations/sources/serpapi.js');
+    ({ ApiCache } = await import('../src/models/index.js'));
+    saved = env.SERPAPI_API_KEY;
+    env.SERPAPI_API_KEY = 'k';
+    Object.assign(serp.serpTuning, { lockWaitMs: 3000, lockPollMs: 50 });
+  });
+  afterAll(() => {
+    env.SERPAPI_API_KEY = saved;
+    Object.assign(serp.serpTuning, { lockWaitMs: 25_000, lockPollMs: 500 });
+  });
+  const params = (q: string) => ({ engine: 'google_jobs', q, location: 'Germany', hl: 'en' });
+
+  it('serves a later instance from MongoDB, and asks SerpApi again once the entry has expired', async () => {
+    await ApiCache.deleteMany({});
+    serp.clearSerpMemory();
+    const { http, calls } = slowHttp(() => okBody);
+    await serp.serpSearch(params('persist'), http);
+    serp.clearSerpMemory(); // a different serverless instance: empty memory
+    await serp.serpSearch(params('persist'), http);
+    expect(calls).toHaveLength(1);
+    // No lock is left behind.
+    expect(await ApiCache.countDocuments({ provider: 'serpapi-lock' })).toBe(0);
+    await ApiCache.updateOne({ key: serp.serpCacheKey(params('persist')) }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    serp.clearSerpMemory();
+    await serp.serpSearch(params('persist'), http);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('still answers when the cache cannot be written', async () => {
+    serp.clearSerpMemory();
+    const { vi } = await import('vitest');
+    const spy = vi.spyOn(ApiCache, 'updateOne').mockImplementation((() => Promise.reject(new Error('disk full'))) as never);
+    try {
+      const { http } = slowHttp(() => okBody);
+      await expect(serp.serpSearch(params('write-fails'), http)).resolves.toEqual(okBody);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('waits for another instance that is already making the same request, instead of paying twice', async () => {
+    await ApiCache.deleteMany({});
+    serp.clearSerpMemory();
+    const key = serp.serpCacheKey(params('shared'));
+    // Another instance holds the lock...
+    await ApiCache.create({ key: `lock:${key}`, provider: 'serpapi-lock', body: '{}', expiresAt: new Date(Date.now() + 30_000) });
+    const { http, calls } = slowHttp(() => okBody);
+    const waiting = serp.serpSearch(params('shared'), http);
+    // ...and stores its answer a moment later.
+    setTimeout(() => void ApiCache.create({ key, provider: 'serpapi', body: JSON.stringify({ jobs_results: [{ job_id: 'from-other-instance' }] }), expiresAt: new Date(Date.now() + 60_000) }), 200);
+    const r = await waiting;
+    expect(calls).toHaveLength(0);
+    expect(r.jobs_results?.[0]).toMatchObject({ job_id: 'from-other-instance' });
+  });
+
+  it('takes over a lock whose holder died (expired), or that was released without an answer', async () => {
+    await ApiCache.deleteMany({});
+    serp.clearSerpMemory();
+    const stale = serp.serpCacheKey(params('stale'));
+    await ApiCache.create({ key: `lock:${stale}`, provider: 'serpapi-lock', body: '{}', expiresAt: new Date(Date.now() - 1000) });
+    const a = slowHttp(() => okBody);
+    await serp.serpSearch(params('stale'), a.http);
+    expect(a.calls).toHaveLength(1);
+
+    const failed = serp.serpCacheKey(params('holder-failed'));
+    await ApiCache.create({ key: `lock:${failed}`, provider: 'serpapi-lock', body: '{}', expiresAt: new Date(Date.now() + 30_000) });
+    const b = slowHttp(() => okBody);
+    const waiting = serp.serpSearch(params('holder-failed'), b.http);
+    setTimeout(() => void ApiCache.deleteOne({ key: `lock:${failed}` }).exec(), 150); // the holder gave up
+    await waiting;
+    expect(b.calls).toHaveLength(1);
+    expect(await ApiCache.countDocuments({ provider: 'serpapi-lock' })).toBe(0);
+  });
+
+  it('never caches a failure, and releases the lock after one', async () => {
+    await ApiCache.deleteMany({});
+    serp.clearSerpMemory();
+    const { UpstreamError } = await import('../src/utils/http.js');
+    const { http } = slowHttp(() => ({ error: 'Your account has run out of searches.' }));
+    await expect(serp.serpSearch(params('quota'), http)).rejects.toBeInstanceOf(UpstreamError);
+    expect(await ApiCache.countDocuments({})).toBe(0);
+  });
+});
+
+describe('duplicate jobs', () => {
+  it('matches a source id only within one source entry ($elemMatch)', async () => {
+    await clearDb();
+    const a = await upsertJob({ externalId: '1', title: 'Data Intern', company: 'Acme', applyUrl: 'https://acme.example/jobs/1', description: 'Data internship.' }, 'remotive', 'Remotive');
+    await upsertJob({ externalId: '2', title: 'Data Intern', company: 'Acme', applyUrl: 'https://acme.example/jobs/1', description: 'Data internship.' }, 'himalayas', 'Himalayas');
+    // "remotive" + id "2" appear on job A, but in different entries: this is a different listing.
+    const b = await upsertJob({ externalId: '2', title: 'Backend Intern', company: 'Initech', applyUrl: 'https://initech.example/jobs/2', description: 'Go internship.' }, 'remotive', 'Remotive');
+    expect(String(b!.job._id)).not.toBe(String(a!.job._id));
+    expect(b!.created).toBe(true);
+  });
+
+  it('stores one job when several sources deliver the same posting at the same time', async () => {
+    await clearDb();
+    const base = { title: 'Frontend Intern', company: 'Globex', applyUrl: 'https://globex.example/careers/frontend-intern?utm_source=x', description: 'React internship.', location: 'Berlin' };
+    const results = await Promise.all(
+      ['remotive', 'himalayas', 'googlejobs', 'wellfound', 'simplify'].map((src, i) => upsertJob({ ...base, externalId: `id-${i}` }, src, src)),
+    );
+    expect(results.filter((r) => r!.created)).toHaveLength(1);
+    expect(await Job.countDocuments()).toBe(1);
+    const job = await Job.findOne().lean();
+    expect(job!.sources).toHaveLength(5);
+    expect(job!.applyUrl).toBe('https://globex.example/careers/frontend-intern');
+  });
+
+  it('keeps different internships at the same company apart', async () => {
+    await clearDb();
+    await Promise.all([
+      upsertJob({ externalId: 'a', title: 'Frontend Intern', company: 'Globex', applyUrl: 'https://globex.example/jobs/1', description: 'React.' }, 'remotive', 'Remotive'),
+      upsertJob({ externalId: 'b', title: 'Backend Intern', company: 'Globex', applyUrl: 'https://globex.example/jobs/2', description: 'Go.' }, 'remotive', 'Remotive'),
+      upsertJob({ externalId: 'c', title: 'Frontend Intern', company: 'Globex', applyUrl: 'https://globex.example/jobs/3', description: 'Completely different internship on embedded firmware in C for drones.', location: 'Munich' }, 'himalayas', 'Himalayas'),
+    ]);
+    expect(await Job.countDocuments()).toBe(3);
   });
 });
 

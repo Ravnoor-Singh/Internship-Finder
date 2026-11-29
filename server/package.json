@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:live": "tsx scripts/live-sources.ts"
+    "test:live": "tsx scripts/live-sources.ts",
+    "audit:duplicates": "tsx scripts/audit-duplicate-jobs.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

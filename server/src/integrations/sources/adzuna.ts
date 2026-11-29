@@ -2,6 +2,7 @@ import { env } from '../../config/env.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferDuration, inferEmploymentType, inferExperienceLevel, inferWorkMode, looksLikeInternship, parseDate } from '../../utils/jobParse.js';
 import { decodeEntities } from '../../utils/text.js';
+import { planSearches, reportCoverage, rolePhrases } from './searchPlan.js';
 import { withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 const COUNTRY_CODES: Record<string, { cc: string; currency: string }> = {
@@ -21,6 +22,9 @@ const COUNTRY_CODES: Record<string, { cc: string; currency: string }> = {
   Poland: { cc: 'pl', currency: 'PLN' },
   Australia: { cc: 'au', currency: 'AUD' },
   'New Zealand': { cc: 'nz', currency: 'NZD' },
+  Brazil: { cc: 'br', currency: 'BRL' },
+  Mexico: { cc: 'mx', currency: 'MXN' },
+  'South Africa': { cc: 'za', currency: 'ZAR' },
 };
 
 interface AdzunaJob {
@@ -50,13 +54,19 @@ export const adzuna: SourceAdapter = {
   missingCredentials: () => [...(env.ADZUNA_APP_ID ? [] : ['ADZUNA_APP_ID']), ...(env.ADZUNA_APP_KEY ? [] : ['ADZUNA_APP_KEY'])],
   regions: Object.keys(COUNTRY_CODES),
   isConfigured: () => Boolean(env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY),
-  async search(q, { http }) {
-    const targets = q.countries.filter((c) => COUNTRY_CODES[c]).slice(0, 4);
-    if (!targets.length) targets.push('India');
+  async search(q, ctx) {
+    const { http } = ctx;
+    // Adzuna only serves the countries in COUNTRY_CODES; the others are reported as unsupported.
+    const selected = [...new Set(q.countries)];
+    const unsupported = selected.filter((c) => !COUNTRY_CODES[c]);
+    const supported = selected.filter((c) => COUNTRY_CODES[c]);
+    const plan = planSearches(rolePhrases(q), supported.length ? supported : selected.length ? [] : ['India'], env.SEARCH_QUERY_BUDGET);
+    reportCoverage(ctx, plan, { unsupported });
     const out: RawJob[] = [];
-    for (const country of targets) {
+    for (const { phrase: query, location } of plan.items) {
+      const country = location!;
       const { cc, currency } = COUNTRY_CODES[country];
-      for (const query of q.queries.slice(0, 2)) {
+      {
         const url =
           `https://api.adzuna.com/v1/api/jobs/${cc}/search/1?app_id=${encodeURIComponent(env.ADZUNA_APP_ID)}` +
           `&app_key=${encodeURIComponent(env.ADZUNA_APP_KEY)}&results_per_page=50&what=${encodeURIComponent(query)}` +
