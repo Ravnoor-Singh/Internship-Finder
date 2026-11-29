@@ -30,9 +30,10 @@ export const externalSources: SourceAdapter[] = [
     key: 'internshala',
     name: 'Internshala',
     homepage: 'https://internshala.com/',
-    description: "India's largest internship platform.",
-    accessNotes: `${NO_API} Found something? Paste its link into Manual Import.`,
+    description: "India's largest internship platform. Listings come in through Google Jobs (SerpAPI) when its key is set.",
+    accessNotes: `${NO_API} Google Jobs indexes many Internshala listings, so they appear in your results marked "via Internshala" once SERPAPI_API_KEY is set. Found something else? Paste its link into Manual Import.`,
     regions: ['India', 'Remote'],
+    coveredBy: ['googlejobs'],
     internshipFocused: true,
     links: (q) => {
       const first = q.skillTerms[0] ?? q.queries[0] ?? 'software';

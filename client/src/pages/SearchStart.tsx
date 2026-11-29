@@ -39,7 +39,7 @@ export default function SearchStart() {
   const running = history.data?.items.find((h) => h.status === 'running');
   const groups: { title: string; desc: string; mode: SourceInfo['mode'][] }[] = [
     { title: 'Searched directly', desc: 'Official APIs and public feeds, including company career boards. Results appear in your dashboard.', mode: ['api', 'feed'] },
-    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself. LinkedIn, Indeed and Glassdoor listings also appear in your results through Google Jobs once its key is set.', mode: ['external'] },
+    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself. Internshala, LinkedIn, Indeed and Glassdoor listings also appear in your results through Google Jobs once its key is set.', mode: ['external'] },
   ];
 
   return (
