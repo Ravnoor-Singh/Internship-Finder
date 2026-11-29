@@ -103,10 +103,18 @@ export async function upsertJob(raw: RawJob, sourceKey: string, sourceName: stri
     return { job, created: true };
   }
 
-  const ref = existing.sources.find((s) => s.source === n.sourceRef.source && s.externalId === n.sourceRef.externalId)
-    ?? existing.sources.find((s) => s.source === n.sourceRef.source);
+  const sameListing = existing.sources.find((s) => s.source === n.sourceRef.source && s.externalId === n.sourceRef.externalId);
+  const ref = sameListing ?? existing.sources.find((s) => s.source === n.sourceRef.source);
   if (ref) ref.lastSeenAt = now;
   else existing.sources.push({ ...n.sourceRef, firstSeenAt: now, lastSeenAt: now });
+
+  // A source re-delivering its own listing is authoritative for it: when only that source knows
+  // the job, take its current title and company, so a corrected parser fixes listings stored earlier.
+  if (sameListing && existing.sources.length === 1 && (existing.title !== n.title || existing.company !== n.company)) {
+    existing.title = n.title;
+    existing.company = n.company;
+    existing.fingerprint = n.fingerprint;
+  }
 
   // Fill gaps with richer data from the new source, never overwrite with blanks.
   if (n.description.length > (existing.description?.length ?? 0) + 200) {
