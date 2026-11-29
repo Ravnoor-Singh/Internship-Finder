@@ -4,7 +4,8 @@ import type { ExternalLink, SearchQuery, SourceAdapter } from './types.js';
  * Platforms that do not offer a public API or feed and whose terms do not
  * allow automated collection. For these we only build search links that open
  * the platform itself, so the user searches there directly (and can import a
- * listing they like with "Manual import").
+ * listing they like with "Manual import"). Where an aggregator API indexes a
+ * platform (`coveredBy`), its listings also arrive through that aggregator.
  */
 
 const enc = encodeURIComponent;
@@ -101,9 +102,10 @@ export const externalSources: SourceAdapter[] = [
     key: 'linkedin',
     name: 'LinkedIn Jobs',
     homepage: 'https://www.linkedin.com/jobs/',
-    description: 'Largest professional network.',
-    accessNotes: `${NO_API} Search requires a LinkedIn login for full results.`,
+    description: 'Largest professional network. Listings come in through Google Jobs (SerpAPI) when its key is set.',
+    accessNotes: `${NO_API} Search requires a LinkedIn login for full results. Google Jobs indexes LinkedIn listings, so they appear in your results marked "via LinkedIn" once SERPAPI_API_KEY is set.`,
     regions: ['Worldwide'],
+    coveredBy: ['googlejobs'],
     links: (q) =>
       topQueries(q).flatMap((t) =>
         (q.countries.length ? q.countries.slice(0, 2) : ['Worldwide']).map((c) => ({
@@ -116,9 +118,10 @@ export const externalSources: SourceAdapter[] = [
     key: 'indeed',
     name: 'Indeed',
     homepage: 'https://www.indeed.com/',
-    description: 'Global job board.',
-    accessNotes: `${NO_API} The Indeed Publisher API is closed to new developers.`,
+    description: 'Global job board. Listings come in through Google Jobs (SerpAPI) when its key is set.',
+    accessNotes: `${NO_API} The Indeed Publisher API is closed to new developers. Google Jobs indexes Indeed listings, so they appear in your results marked "via Indeed" once SERPAPI_API_KEY is set.`,
     regions: ['Worldwide'],
+    coveredBy: ['googlejobs'],
     links: (q) => {
       const domains: Record<string, string> = { India: 'in.indeed.com', 'United Kingdom': 'uk.indeed.com', Germany: 'de.indeed.com', Canada: 'ca.indeed.com', Singapore: 'sg.indeed.com', Netherlands: 'nl.indeed.com', France: 'fr.indeed.com', Switzerland: 'ch.indeed.com' };
       const countries = q.countries.length ? q.countries.slice(0, 2) : ['United States'];
@@ -131,9 +134,10 @@ export const externalSources: SourceAdapter[] = [
     key: 'glassdoor',
     name: 'Glassdoor',
     homepage: 'https://www.glassdoor.com/',
-    description: 'Jobs with company reviews.',
-    accessNotes: NO_API,
+    description: 'Jobs with company reviews. Listings come in through Google Jobs (SerpAPI) when its key is set.',
+    accessNotes: `${NO_API} Google Jobs indexes Glassdoor listings, so they appear in your results marked "via Glassdoor" once SERPAPI_API_KEY is set.`,
     regions: ['Worldwide'],
+    coveredBy: ['googlejobs'],
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Glassdoor: "${t}"`, url: `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${enc(t)}` })),
   }),
   make({

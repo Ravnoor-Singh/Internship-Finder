@@ -132,3 +132,68 @@ export const simplifyFixture = [
   },
   { id: 'sim-2', company_name: 'Old Co', title: 'Software Engineer Intern', active: false, url: 'https://old.example/job', locations: ['NYC'] },
 ];
+
+export const serpFixture = {
+  jobs_results: [
+    {
+      job_id: 'g1',
+      title: 'MERN Stack Developer Intern',
+      company_name: 'Bright Labs',
+      location: 'Bengaluru, Karnataka, India',
+      via: 'LinkedIn',
+      description: 'Work with React, Node.js, Express and MongoDB. Stipend ₹15,000 per month. Duration 6 months internship.',
+      detected_extensions: { posted_at: '2 days ago', schedule_type: 'Internship', salary: '₹15K a month' },
+      apply_options: [
+        { title: 'LinkedIn', link: 'https://www.linkedin.com/jobs/view/123' },
+        { title: 'Bright Labs', link: 'https://brightlabs.example/careers/mern-intern' },
+      ],
+      share_link: 'https://www.google.com/search?ibp=htl;jobs#g1',
+    },
+    {
+      job_id: 'g2',
+      title: 'Software Engineer Intern',
+      company_name: 'Northwind',
+      location: 'Anywhere',
+      via: 'via Indeed',
+      description: 'React and TypeScript internship, fully remote.',
+      detected_extensions: { posted_at: '5 days ago', schedule_type: 'Internship', work_from_home: true },
+      apply_options: [{ title: 'Indeed', link: 'https://in.indeed.com/viewjob?jk=abc' }],
+      share_link: 'https://www.google.com/search?ibp=htl;jobs#g2',
+    },
+  ],
+};
+
+export const adzunaFixture = {
+  results: [
+    {
+      id: '777',
+      title: 'Graduate Web Developer',
+      description: 'JavaScript and React',
+      company: { display_name: 'Tyrell' },
+      location: { display_name: 'London, UK' },
+      salary_min: 28000,
+      salary_max: 32000,
+      salary_is_predicted: '0',
+      contract_time: 'full_time',
+      created: iso(4),
+      redirect_url: 'https://www.adzuna.co.uk/jobs/details/777',
+    },
+  ],
+};
+
+export const joobleFixture = {
+  jobs: [
+    {
+      id: 9,
+      title: 'Python Developer Intern',
+      location: 'Pune, India',
+      snippet: 'Python, Django, SQL',
+      salary: '₹10,000 per month',
+      source: 'naukri.com',
+      type: 'Internship',
+      link: 'https://jooble.org/desc/9',
+      company: 'Wayne Tech',
+      updated: iso(1),
+    },
+  ],
+};

@@ -16,6 +16,11 @@ const schema = z.object({
   CRON_SECRET: z.string().optional().default(''),
   /** Company boards to read, e.g. "greenhouse:stripe,lever:palantir,ashby:ramp". Empty = built-in list. */
   COMPANY_BOARDS: z.string().optional().default(''),
+  /** Aggregator APIs that bring in listings from LinkedIn, Indeed, Glassdoor and others. Each is skipped while its key is empty. */
+  SERPAPI_API_KEY: z.string().trim().optional().default(''),
+  ADZUNA_APP_ID: z.string().trim().optional().default(''),
+  ADZUNA_APP_KEY: z.string().trim().optional().default(''),
+  JOOBLE_API_KEY: z.string().trim().optional().default(''),
   SIMPLIFY_REPOS: z
     .string()
     .default('SimplifyJobs/Summer2027-Internships@dev,SimplifyJobs/New-Grad-Positions@dev'),

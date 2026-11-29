@@ -5,6 +5,9 @@ import { himalayas } from './himalayas.js';
 import { weworkremotely } from './weworkremotely.js';
 import { simplify } from './simplify.js';
 import { companyboards } from './companyboards.js';
+import { googlejobs } from './googlejobs.js';
+import { adzuna } from './adzuna.js';
+import { jooble } from './jooble.js';
 import { externalSources } from './external.js';
 
 /**
@@ -18,6 +21,11 @@ export const ADAPTERS: SourceAdapter[] = [
   companyboards,
   remotive,
   remoteok,
+  // Aggregators: skipped until their API key is set. They bring in listings from
+  // LinkedIn, Indeed, Glassdoor and other sites that cannot be searched directly.
+  googlejobs,
+  adzuna,
+  jooble,
   ...externalSources,
 ];
 
@@ -33,9 +41,6 @@ export function getAdapter(key: string): SourceAdapter | undefined {
 const RETIRED_SOURCE_NAMES: Record<string, string> = {
   arbeitnow: 'Arbeitnow',
   jobicy: 'Jobicy',
-  googlejobs: 'Google Jobs (SerpAPI)',
-  adzuna: 'Adzuna',
-  jooble: 'Jooble',
 };
 
 export function sourceName(key: string): string {

@@ -39,7 +39,7 @@ export default function SearchStart() {
   const running = history.data?.items.find((h) => h.status === 'running');
   const groups: { title: string; desc: string; mode: SourceInfo['mode'][] }[] = [
     { title: 'Searched directly', desc: 'Official APIs and public feeds, including company career boards. Results appear in your dashboard.', mode: ['api', 'feed'] },
-    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself; their listings are not imported into your dashboard.', mode: ['external'] },
+    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself. LinkedIn, Indeed and Glassdoor listings also appear in your results through Google Jobs once its key is set.', mode: ['external'] },
   ];
 
   return (
@@ -93,7 +93,8 @@ export default function SearchStart() {
                 <SectionTitle title={g.title} description={g.desc} />
                 <div className="grid gap-2 sm:grid-cols-2">
                   {list.map((s) => {
-                    const disabled = s.status === 'needs_key';
+                    // External platforms stay selectable without a key: they still add search links.
+                    const disabled = s.status === 'needs_key' && s.mode !== 'external';
                     const on = selected.includes(s.key);
                     return (
                       <label key={s.key} className={`flex items-start gap-2.5 rounded-lg border p-3 ${disabled ? 'cursor-not-allowed border-zinc-200 bg-zinc-50/80' : 'cursor-pointer border-zinc-200 hover:bg-zinc-50'}`}>
@@ -102,7 +103,7 @@ export default function SearchStart() {
                           <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-zinc-800">
                             {s.name}
                             <SourceStatusBadge status={s.status} />
-                            {disabled && <Badge tone="amber" icon={<KeyRound className="size-3" />}>{s.missingCredentials.join(' + ')}</Badge>}
+                            {s.status === 'needs_key' && <Badge tone="amber" icon={<KeyRound className="size-3" />}>{s.missingCredentials.join(' + ')}</Badge>}
                             {s.internshipFocused && <Badge tone="brand">Internships</Badge>}
                           </span>
                           <span className="mt-0.5 block text-xs text-zinc-500">{s.description}</span>

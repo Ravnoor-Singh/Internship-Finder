@@ -113,7 +113,7 @@ export default function Sources() {
                         )}
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
-                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
+                        {s.mode === 'external' ? <span className="text-zinc-400">{s.coveredBy.length ? 'Via aggregator' : 'Links only'}</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
                         {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
                         {r?.samples.length ? (
                           <ul className="mt-1 max-w-[220px] space-y-0.5 text-xs text-zinc-500">

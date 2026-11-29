@@ -1,4 +1,5 @@
 import { JobSource } from '../models/index.js';
+import { getAdapter } from '../integrations/sources/index.js';
 import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
 import { UpstreamError } from '../utils/http.js';
 import { logger } from '../utils/logger.js';
@@ -31,8 +32,39 @@ export function missingCredentials(a: SourceAdapter): string[] {
   return a.isConfigured() ? [] : a.requiresCredentials ?? [];
 }
 
-export function sourceStatus(a: SourceAdapter, h?: SourceHealth | null): { status: SourceStatus; note: string } {
+/** Aggregator adapters that can bring an external platform's listings into the app. */
+export function coveringAdapters(a: SourceAdapter): SourceAdapter[] {
+  return (a.coveredBy ?? []).map((k) => getAdapter(k)).filter((x): x is SourceAdapter => Boolean(x));
+}
+
+/** Keys that would make an external platform searchable in-app (empty when one of its aggregators is ready). */
+export function coverageMissingCredentials(a: SourceAdapter): string[] {
+  const covers = coveringAdapters(a);
+  if (!covers.length || covers.some((c) => !missingCredentials(c).length)) return [];
+  return [...new Set(covers.flatMap((c) => missingCredentials(c)))];
+}
+
+export function sourceStatus(
+  a: SourceAdapter,
+  h?: SourceHealth | null,
+  healthOf?: (key: string) => SourceHealth | null | undefined,
+): { status: SourceStatus; note: string } {
   if (a.mode === 'external') {
+    const covers = coveringAdapters(a);
+    if (covers.length) {
+      const ready = covers.filter((c) => !missingCredentials(c).length);
+      if (!ready.length) {
+        const how = covers.map((c) => `${c.name} (${(c.requiresCredentials ?? []).join(' + ')})`).join(' or ');
+        return { status: 'needs_key', note: `Listings come in through ${how}. Add the key to bring them into your results; until then we add search links that open the site.` };
+      }
+      // The platform is as searchable as the aggregator that brings its listings in.
+      const states = ready.map((c) => ({ c, st: sourceStatus(c, healthOf?.(c.key)) }));
+      const best = states.find((x) => x.st.status === 'searchable') ?? states[0];
+      if (best.st.status === 'searchable') {
+        return { status: 'searchable', note: `Listings arrive through ${best.c.name}, marked "via ${a.name.replace(/ Jobs$/, '')}". Search links that open the site are added too.` };
+      }
+      return { status: best.st.status, note: `Listings arrive through ${best.c.name}. ${best.st.note}` };
+    }
     return { status: 'external', note: 'Opens a targeted search on the website itself. Its listings are not imported into your dashboard.' };
   }
   const missing = missingCredentials(a);

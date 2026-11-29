@@ -3,12 +3,15 @@
  * field mapping and filtering only – they are not real search results.
  * Live checks against the real APIs are in scripts/live-sources.ts.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import { remotive } from '../src/integrations/sources/remotive.js';
 import { remoteok } from '../src/integrations/sources/remoteok.js';
 import { himalayas } from '../src/integrations/sources/himalayas.js';
 import { weworkremotely } from '../src/integrations/sources/weworkremotely.js';
 import { simplify } from '../src/integrations/sources/simplify.js';
+import { googlejobs } from '../src/integrations/sources/googlejobs.js';
+import { adzuna } from '../src/integrations/sources/adzuna.js';
+import { jooble } from '../src/integrations/sources/jooble.js';
 import { externalSources } from '../src/integrations/sources/external.js';
 import { ADAPTERS } from '../src/integrations/sources/index.js';
 import { buildSearchQuery } from '../src/services/queryBuilder.js';
@@ -138,15 +141,68 @@ describe('source adapters (mocked responses)', () => {
     }
   });
 
-  it('the removed sources are gone from the registry', async () => {
+  describe('aggregators (API key needed)', () => {
+    const saved = { ...env };
+    beforeAll(() => Object.assign(env, { SERPAPI_API_KEY: 'k', ADZUNA_APP_ID: 'i', ADZUNA_APP_KEY: 'k', JOOBLE_API_KEY: 'k' }));
+    afterAll(() => Object.assign(env, saved));
+
+    it('Google Jobs (SerpAPI) prefers the employer apply link and records the platform as "via"', async () => {
+      const http = fakeHttp({ 'serpapi.com/search.json': fx.serpFixture });
+      const jobs = await googlejobs.search!(q, { http });
+      expect(jobs[0]).toMatchObject({ applyUrl: 'https://brightlabs.example/careers/mern-intern', via: 'LinkedIn', isInternship: true, countries: ['India'] });
+      expect(jobs[0].stipend).toMatchObject({ currency: 'INR', min: 15000, period: 'month' });
+      // "via Indeed" is normalised, and a listing with only a board link keeps that original link.
+      expect(jobs[1]).toMatchObject({ via: 'Indeed', applyUrl: 'https://in.indeed.com/viewjob?jk=abc', workMode: 'remote' });
+      expect(http.calls[0]).toContain('engine=google_jobs');
+    });
+    it('Adzuna uses advertised salaries only', async () => {
+      const jobs = await adzuna.search!({ ...q, countries: ['United Kingdom'] }, { http: fakeHttp({ 'api.adzuna.com': fx.adzunaFixture }) });
+      expect(jobs[0]).toMatchObject({ company: 'Tyrell', countries: ['United Kingdom'] });
+      expect(jobs[0].stipend).toMatchObject({ currency: 'GBP', period: 'year', min: 28000 });
+    });
+    it('Jooble maps results and names the original site', async () => {
+      const jobs = await jooble.search!(q, { http: fakeHttp({ 'jooble.org/api': fx.joobleFixture }) });
+      expect(jobs[0]).toMatchObject({ company: 'Wayne Tech', isInternship: true, via: 'Naukri' });
+    });
+  });
+
+  it('aggregators are registered and skipped until their key is set', async () => {
     const { activeSourceKeys, sourceName } = await import('../src/integrations/sources/index.js');
-    const removed = ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble'];
+    const { sourceStatus } = await import('../src/services/sourceHealth.js');
     const keys = ADAPTERS.map((x) => x.key);
-    for (const k of removed) expect(keys).not.toContain(k);
-    expect(activeSourceKeys([...removed, 'himalayas', 'internshala'])).toEqual(['himalayas', 'internshala']);
-    // Old jobs that still reference them keep a readable name.
+    for (const k of ['googlejobs', 'adzuna', 'jooble']) expect(keys).toContain(k);
+    expect(googlejobs.isConfigured()).toBe(false);
+    expect(adzuna.requiresCredentials).toEqual(['ADZUNA_APP_ID', 'ADZUNA_APP_KEY']);
+    expect(sourceStatus(jooble)).toMatchObject({ status: 'needs_key', note: expect.stringContaining('JOOBLE_API_KEY') });
+    // Sources removed for good are still dropped, and keep a readable name.
+    expect(activeSourceKeys(['arbeitnow', 'jobicy', 'googlejobs', 'internshala'])).toEqual(['googlejobs', 'internshala']);
     expect(sourceName('jobicy')).toBe('Jobicy');
-    expect(ADAPTERS.some((x) => x.requiresCredentials?.length)).toBe(false);
+  });
+
+  it('LinkedIn, Indeed and Glassdoor follow the status of the aggregator that covers them', async () => {
+    const { sourceStatus, coverageMissingCredentials } = await import('../src/services/sourceHealth.js');
+    const { selectAdapters } = await import('../src/services/searchService.js');
+    const linkedin = externalSources.find((s) => s.key === 'linkedin')!;
+    for (const k of ['linkedin', 'indeed', 'glassdoor']) expect(externalSources.find((s) => s.key === k)!.coveredBy).toEqual(['googlejobs']);
+    // No key: "needs API key", and the links stay as a fallback.
+    expect(sourceStatus(linkedin)).toMatchObject({ status: 'needs_key', note: expect.stringContaining('SERPAPI_API_KEY') });
+    expect(coverageMissingCredentials(linkedin)).toEqual(['SERPAPI_API_KEY']);
+    expect(linkedin.externalLinks!(q).length).toBeGreaterThan(0);
+    // Platforms no aggregator covers stay link-only.
+    expect(sourceStatus(externalSources.find((s) => s.key === 'internshala')!).status).toBe('external');
+    // Choosing LinkedIn also runs Google Jobs.
+    expect(selectAdapters(['linkedin']).map((a) => a.key)).toEqual(['googlejobs', 'linkedin']);
+
+    const saved = env.SERPAPI_API_KEY;
+    env.SERPAPI_API_KEY = 'k';
+    try {
+      expect(coverageMissingCredentials(linkedin)).toEqual([]);
+      expect(sourceStatus(linkedin, null, () => null).status).toBe('not_tested');
+      const verified = { lastRunAt: new Date(), lastStatus: 'ok', lastResultsAt: new Date() };
+      expect(sourceStatus(linkedin, null, (k) => (k === 'googlejobs' ? verified : null))).toMatchObject({ status: 'searchable', note: expect.stringContaining('via LinkedIn') });
+    } finally {
+      env.SERPAPI_API_KEY = saved;
+    }
   });
 
   it('external-only platforms build real search links', () => {
