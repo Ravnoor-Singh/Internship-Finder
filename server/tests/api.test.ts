@@ -486,9 +486,28 @@ describe('SerpApi startup boards', () => {
       expect(wf.status).toBe('skipped');
       expect(wf.error).toMatch(/^Live search unavailable \(Monthly search quota used up \(SerpApi\).*Search links were added instead\.$/);
       expect(wf.externalLinks.length).toBeGreaterThan(0);
+      // A finished search no longer blocks the next one (it used to, until notifications were sent).
+      const next = await startSearch(new mongoose.Types.ObjectId(id), { sources: ['wellfound'] }, { http });
+      await waitFor(async () => ((await SearchHistory.findById(next._id).lean())?.status === 'completed' ? true : null));
     } finally {
       env.SERPAPI_API_KEY = saved;
     }
+  });
+});
+
+describe('database connection', () => {
+  it('re-opens a dropped connection before handling a request, once for many waiting requests', async () => {
+    const { connectDatabase, ensureDatabase } = await import('../src/config/db.js');
+    const c = mongoose.connection;
+    const uri = `mongodb://${c.host}:${c.port}/${c.name}`;
+    await mongoose.disconnect();
+    await connectDatabase(uri); // as the serverless entry does on the first request
+    await mongoose.disconnect(); // the connection drops (paused instance, idle socket closed)
+    expect(mongoose.connection.readyState).toBe(0);
+    await Promise.all(Array.from({ length: 5 }, () => ensureDatabase()));
+    expect(mongoose.connection.readyState).toBe(1);
+    await ensureDatabase(); // already connected: nothing to do
+    expect(await User.countDocuments()).toBeGreaterThanOrEqual(0);
   });
 });
 

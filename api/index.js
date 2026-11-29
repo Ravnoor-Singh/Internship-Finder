@@ -1,22 +1,23 @@
 // Vercel serverless entry point: the whole Express API runs in one function.
 // The server is compiled to server/dist by the build step (see vercel.json).
 import { createApp } from '../server/dist/app.js';
-import { connectDatabase } from '../server/dist/config/db.js';
+import { ensureDatabase } from '../server/dist/config/db.js';
 import { loadRates } from '../server/dist/services/fxService.js';
 
 const app = createApp();
-let ready = null;
+let ratesLoaded = false;
 
-function connect() {
-  if (!ready) {
-    ready = connectDatabase().catch((err) => {
-      ready = null; // retry on the next request
-      throw err;
-    });
+// Connects on the first request, and re-connects whenever the connection has
+// dropped since (a paused-and-resumed instance, an idle socket closed by Atlas).
+async function connect() {
+  await ensureDatabase();
+  if (!ratesLoaded) {
+    ratesLoaded = true;
     // Exchange rates are best-effort; matching falls back gracefully without them.
-    ready.then(() => loadRates()).catch(() => undefined);
+    loadRates().catch(() => {
+      ratesLoaded = false;
+    });
   }
-  return ready;
 }
 
 export default async function handler(req, res) {

@@ -5,6 +5,9 @@ import { env, isProd } from './env.js';
 import { logger } from '../utils/logger.js';
 
 let memoryServer: { stop: () => Promise<boolean> } | null = null;
+/** The URI of the last successful connection, so a dropped connection can be re-opened. */
+let lastUri: string | null = null;
+let reconnecting: Promise<void> | null = null;
 
 // Unknown fields in filters are dropped. Operator injection is blocked earlier:
 // every input is validated with Zod and request bodies are scrubbed of $-keys.
@@ -32,7 +35,34 @@ export async function connectDatabase(uriOverride?: string): Promise<void> {
   }
 
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+  lastUri = uri;
   logger.info('MongoDB connected');
+}
+
+/**
+ * Makes sure the database is connected before a request is handled. Cheap when
+ * it is. A serverless instance that was paused and resumed, or an idle socket
+ * closed by Atlas, can leave the connection dropped; this re-opens it (one
+ * attempt shared by all requests that arrive meanwhile) instead of answering
+ * "database not reachable" until the driver happens to recover.
+ */
+export async function ensureDatabase(): Promise<void> {
+  const state = mongoose.connection.readyState; // 0 disconnected, 1 connected, 2 connecting, 3 disconnecting
+  if (state === 1) return;
+  if (state === 2) {
+    await mongoose.connection.asPromise();
+    return;
+  }
+  if (!reconnecting) {
+    logger.warn(`MongoDB connection is ${state === 3 ? 'closing' : 'down'}; reconnecting`);
+    reconnecting = (async () => {
+      if (state === 3) await mongoose.connection.asPromise().catch(() => undefined);
+      await connectDatabase(lastUri ?? undefined);
+    })().finally(() => {
+      reconnecting = null;
+    });
+  }
+  await reconnecting;
 }
 
 export async function disconnectDatabase(): Promise<void> {

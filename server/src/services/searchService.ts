@@ -170,6 +170,8 @@ async function runSearch(
     { _id: historyId },
     { status: 'completed', finishedAt: new Date(), totals: { fetched, unique: jobIds.size, relevant, newMatches } },
   );
+  // The search is finished once it says so: allow the next one now, not after the notifications below.
+  running.delete(String(userId));
 
   const { raw } = await loadMatchContext(userId);
   const alertMin = raw.alerts?.minScore ?? 70;
