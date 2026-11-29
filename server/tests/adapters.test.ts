@@ -13,6 +13,7 @@ import { googlejobs } from '../src/integrations/sources/googlejobs.js';
 import { adzuna } from '../src/integrations/sources/adzuna.js';
 import { jooble } from '../src/integrations/sources/jooble.js';
 import { externalSources } from '../src/integrations/sources/external.js';
+import { boardSources, namesPastSeason, parseResultTitle } from '../src/integrations/sources/serpboards.js';
 import { ADAPTERS } from '../src/integrations/sources/index.js';
 import { buildSearchQuery } from '../src/services/queryBuilder.js';
 import { env } from '../src/config/env.js';
@@ -199,7 +200,7 @@ describe('source adapters (mocked responses)', () => {
     expect(coverageMissingCredentials(linkedin)).toEqual(['SERPAPI_API_KEY']);
     expect(linkedin.externalLinks!(q).length).toBeGreaterThan(0);
     // Platforms no aggregator covers stay link-only.
-    expect(sourceStatus(externalSources.find((s) => s.key === 'wellfound')!).status).toBe('external');
+    expect(sourceStatus(externalSources.find((s) => s.key === 'handshake')!).status).toBe('external');
     // Choosing LinkedIn also runs Google Jobs.
     expect(selectAdapters(['linkedin']).map((a) => a.key)).toEqual(['googlejobs', 'linkedin']);
 
@@ -215,9 +216,99 @@ describe('source adapters (mocked responses)', () => {
     }
   });
 
+  describe('startup boards through SerpApi (mocked)', () => {
+    const board = (key: string) => boardSources.find((b) => b.key === key)!;
+    const saved = env.SERPAPI_API_KEY;
+    beforeAll(() => { env.SERPAPI_API_KEY = 'k'; });
+    afterAll(() => { env.SERPAPI_API_KEY = saved; });
+    const routes = () => ({
+      'engine=google_jobs': fx.boardJobsFixture,
+      'site%3Awellfound.com': fx.wellfoundOrganicFixture,
+      'site%3Aworkatastartup.com': fx.waasOrganicFixture,
+      'engine=google&': { organic_results: [] },
+    });
+
+    it('covers exactly the five named boards, which run as live sources with search links as fallback', () => {
+      expect(boardSources.map((b) => b.key)).toEqual(['hiringcafe', 'welcometothejungle', 'wellfound', 'ycombinator', 'startupjobs']);
+      for (const b of boardSources) {
+        expect(b.mode).toBe('api');
+        expect(b.requiresCredentials).toEqual(['SERPAPI_API_KEY']);
+        expect(b.externalLinks!(q).length).toBeGreaterThan(0);
+      }
+    });
+
+    it('Wellfound merges Google Jobs and site search, keeps only internship postings on wellfound.com, and dedupes', async () => {
+      const http = fakeHttp(routes());
+      const jobs = await board('wellfound').search!(q, { http });
+      expect(jobs.map((j) => [j.title, j.company])).toEqual([
+        ['Software Engineer Intern', 'Corvee'],
+        ['Software Engineer Internship', 'PhrasIQ'],
+        ['Software Engineer Intern – AI & Full Stack', 'Exaful'],
+      ]);
+      expect(jobs[0]).toMatchObject({ applyUrl: 'https://wellfound.com/jobs/4289978-software-engineering-intern', isInternship: true, countries: ['United States'] });
+      expect(jobs[1]).toMatchObject({ location: 'San Francisco', applyUrl: 'https://wellfound.com/jobs/4329761-software-engineer-internship', description: expect.stringContaining('React') });
+      expect(jobs[1].postedAt).toBeInstanceOf(Date);
+      expect(jobs[2].workMode).toBe('remote');
+      // One Google Jobs call and one site search, both "intern" queries.
+      expect(http.calls).toHaveLength(2);
+      expect(http.calls.every((u) => /intern/i.test(decodeURIComponent(u)))).toBe(true);
+    });
+
+    it('Y Combinator reads Work at a Startup postings and skips listing pages, cut-off names and past seasons', async () => {
+      const http = fakeHttp(routes());
+      const jobs = await board('ycombinator').search!(q, { http });
+      expect(jobs.map((j) => [j.title, j.company])).toEqual([
+        ['Software Engineering Intern', 'Lance'],
+        ['Full Stack Software Engineering Intern', 'RetailReady'],
+      ]);
+      expect(jobs[1].workMode).toBe('onsite');
+      expect(http.calls.filter((u) => u.includes('engine=google&'))).toHaveLength(1); // workatastartup.com only
+    });
+
+    it('HiringCafe takes its listing from Google Jobs and drops tracking parameters', async () => {
+      const jobs = await board('hiringcafe').search!(q, { http: fakeHttp(routes()) });
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({ company: 'Lowes', applyUrl: 'https://hiringcafe.com/job/software-engineering-intern-abc' });
+    });
+
+    it('a board Google has not indexed returns nothing instead of other sites\' listings', async () => {
+      const http = fakeHttp({ 'engine=google_jobs': fx.boardJobsFixture, 'engine=google&': fx.wellfoundOrganicFixture });
+      expect(await board('startupjobs').search!(q, { http })).toEqual([]);
+    });
+
+    it('every board sends the same Google Jobs request, so one cached response serves all five', async () => {
+      const http = fakeHttp(routes());
+      for (const b of boardSources) await b.search!(q, { http });
+      const jobsCalls = http.calls.filter((u) => u.includes('engine=google_jobs'));
+      expect(new Set(jobsCalls).size).toBe(1);
+    });
+
+    it('reports a used-up quota as a rate limit', async () => {
+      const http = fakeHttp({ 'serpapi.com': { error: 'Your account has run out of searches.' } });
+      await expect(board('wellfound').search!(q, { http })).rejects.toMatchObject({ kind: 'rate_limit' });
+    });
+  });
+
+  it('parses Google result titles from the boards', () => {
+    const wf = ['wellfound.com'];
+    expect(parseResultTitle('Software Engineer Internship at PhrasIQ • San Francisco', 'Wellfound', wf)).toEqual({ title: 'Software Engineer Internship', company: 'PhrasIQ', location: 'San Francisco' });
+    expect(parseResultTitle('Frontend Intern - Acme - Wellfound', 'Wellfound', wf)).toMatchObject({ title: 'Frontend Intern', company: 'Acme' });
+    expect(parseResultTitle('Acme hiring Data Intern in Paris', 'Welcome to the Jungle', ['welcometothejungle.com'])).toEqual({ company: 'Acme', title: 'Data Intern', location: 'Paris' });
+    expect(parseResultTitle('Backend Intern at ...', 'Wellfound', wf).company).toBeUndefined();
+  });
+
+  it('recognises postings for a season that is already over', () => {
+    const nov2026 = new Date('2026-11-29T00:00:00Z');
+    expect(namesPastSeason('Software Engineering Intern (Summer 2026)', nov2026)).toBe(true);
+    expect(namesPastSeason('Intern 2025', nov2026)).toBe(true);
+    expect(namesPastSeason('Software Engineer Intern (Summer 2027)', nov2026)).toBe(false);
+    expect(namesPastSeason('Software Engineer Intern (Winter 2027)', nov2026)).toBe(false);
+    expect(namesPastSeason('Software Engineer Intern', nov2026)).toBe(false);
+  });
+
   it('external-only platforms build real search links', () => {
     const keys = externalSources.map((s) => s.key);
-    expect(keys).toEqual(expect.arrayContaining(['internshala', 'hiringcafe', 'welcometothejungle', 'wellfound', 'ycombinator', 'linkedin', 'indeed', 'glassdoor', 'startupjobs', 'handshake', 'aicte']));
+    expect(keys).toEqual(expect.arrayContaining(['internshala', 'linkedin', 'indeed', 'glassdoor', 'handshake', 'aicte']));
     for (const s of externalSources) {
       const links = s.externalLinks!(q);
       expect(links.length).toBeGreaterThan(0);

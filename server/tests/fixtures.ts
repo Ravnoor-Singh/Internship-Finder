@@ -197,3 +197,59 @@ export const joobleFixture = {
     },
   ],
 };
+
+/** SerpApi Google Jobs response shared by the startup-board adapters. */
+export const boardJobsFixture = {
+  jobs_results: [
+    {
+      job_id: 'bj1',
+      title: 'Software Engineering Intern - Summer 2027',
+      company_name: 'Lowes',
+      location: 'Charlotte, NC',
+      detected_extensions: { posted_at: '3 days ago', schedule_type: 'Internship' },
+      apply_options: [
+        { title: 'Indeed', link: 'https://www.indeed.com/viewjob?jk=1' },
+        { title: 'HiringCafe', link: 'https://hiringcafe.com/job/software-engineering-intern-abc?utm_source=google_jobs_apply&utm_medium=organic' },
+      ],
+    },
+    {
+      job_id: 'bj2',
+      title: 'Software Engineer Intern',
+      company_name: 'Corvee',
+      location: 'San Francisco, CA',
+      detected_extensions: { posted_at: '1 day ago', schedule_type: 'Internship' },
+      apply_options: [{ title: 'Wellfound', link: 'https://wellfound.com/jobs/4289978-software-engineering-intern' }],
+    },
+    {
+      job_id: 'bj3',
+      title: 'Senior Software Engineer',
+      company_name: 'Acme',
+      detected_extensions: { schedule_type: 'Full-time' },
+      apply_options: [{ title: 'Wellfound', link: 'https://wellfound.com/jobs/1-senior-software-engineer' }],
+    },
+  ],
+};
+
+/** SerpApi Google Search: site:wellfound.com ... intern */
+export const wellfoundOrganicFixture = {
+  organic_results: [
+    { title: 'Software Engineer Internship at PhrasIQ • San Francisco', link: 'https://wellfound.com/jobs/4329761-software-engineer-internship', snippet: 'Build our React and Python product. Paid internship.', date: '2 days ago' },
+    { title: 'Software Engineer Intern – AI & Full Stack | Exaful', link: 'https://wellfound.com/jobs/4739725-software-engineer-intern-ai-full-stack-exaful', snippet: 'Remote internship working on AI features.' },
+    // Same role and company as a Google Jobs result above, at a different URL: a duplicate.
+    { title: 'Software Engineer Intern at Corvee', link: 'https://wellfound.com/jobs/4289978-software-engineering-intern?ref=x', snippet: 'Intern with us.' },
+    { title: 'Software Engineer Intern Jobs - Wellfound', link: 'https://wellfound.com/role/l/software-engineer-intern/san-francisco', snippet: 'Browse 120 internships' },
+    { title: 'Backend Engineer at Neuralink', link: 'https://wellfound.com/jobs/3172432-backend-engineer', snippet: 'Full-time role, 3+ years.' },
+    { title: 'Software Engineer Intern Jobs in Orlando, FL', link: 'https://www.ziprecruiter.com/Jobs/Software-Engineer-Intern', snippet: 'Now hiring' },
+  ],
+};
+
+/** SerpApi Google Search: site:workatastartup.com ... intern */
+export const waasOrganicFixture = {
+  organic_results: [
+    { title: "Software Engineering Intern at Lance | Y Combinator's Work at a Startup", link: 'https://www.workatastartup.com/jobs/97595', snippet: 'Join Lance as an intern.' },
+    { title: 'Full Stack Software Engineering Intern at RetailReady(W24)', link: 'https://www.workatastartup.com/jobs/80508', snippet: 'Internship, onsite in San Francisco.' },
+    { title: 'Software Engineer Intern (6 months, PPO opportunity) at ...', link: 'https://www.workatastartup.com/jobs/124308', snippet: 'Six month internship.' },
+    { title: 'Software Engineering Intern (Summer 2020) at Candle', link: 'https://www.workatastartup.com/jobs/80438', snippet: 'Summer internship.' },
+    { title: 'Internships at Y Combinator Companies', link: 'https://www.workatastartup.com/internships/', snippet: 'Find internships' },
+  ],
+};

@@ -95,7 +95,7 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `FILE_STORAGE_DIR` | – | Folder older versions used for CVs and reports, default `./storage`. New files are stored in MongoDB |
 | `MAX_UPLOAD_MB` | – | CV size limit, default `8` (`4` on Vercel) |
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
-| `SERPAPI_API_KEY` | optional | Google Jobs through SerpAPI. Brings in Internshala, LinkedIn, Indeed and Glassdoor listings (see [Aggregators](#aggregators-optional-api-key)) |
+| `SERPAPI_API_KEY` | optional | Google Jobs through SerpAPI. Brings in Internshala, LinkedIn, Indeed and Glassdoor listings, and searches the five startup boards (see [Aggregators](#aggregators-optional-api-key) and [Startup boards](#startup-boards-through-serpapi)) |
 | `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna job search API |
 | `JOOBLE_API_KEY` | optional | Jooble job search API |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
@@ -156,6 +156,31 @@ These official APIs index listings from many other sites, including some that ca
 | **Adzuna** | `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` from [developer.adzuna.com](https://developer.adzuna.com/) | Strong coverage of India, the UK, Europe, the US and more. Adzuna doesn't say which site a listing came from. Estimated salaries are ignored. Cached 3 h |
 | **Jooble** | `JOOBLE_API_KEY` from [jooble.org/api/about](https://jooble.org/api/about) | Worldwide aggregator. Shows the site each listing came from. Cached 3 h |
 
+### Startup boards (through SerpApi)
+
+HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator (Work at a Startup) and Startup.jobs have no public API or feed, and the app **never fetches their pages**. With `SERPAPI_API_KEY` set, each board asks SerpApi what Google has indexed from it, two ways, and merges the results:
+
+1. **Google Jobs** (`engine=google_jobs`, "*role* intern"): listings whose apply link is on the board. All five boards send the same request, so it is one search, shared through the cache.
+2. **Google Search** (`engine=google`, "site:*board* *role* intern"): links to individual job postings on the board (search and listing pages are skipped).
+
+Only internships are kept. Each listing links to the original posting on the board, and duplicates are removed by URL and by title + company. Titles that name a season that is already over (such as "Summer 2026" in November 2026) are dropped, because Google keeps old postings indexed.
+
+**Caching:** every SerpApi response is stored in MongoDB (`apicaches` collection) for 6 hours, keyed by its request parameters without the API key, so a repeated search costs nothing. "No results" answers are cached too.
+
+**Fallback:** without the key, or when SerpApi fails or the monthly quota is used up, the board's search links are added to the search instead, as before. The search never fails because of it.
+
+**Coverage depends on Google's index.** In a live test ("Software Engineering Intern", any location), the boards returned:
+
+| Board | Listings | Notes |
+|---|---|---|
+| Wellfound | 8 | From the `site:wellfound.com` search |
+| Y Combinator – Work at a Startup | 7 | From `site:workatastartup.com` (searching `ycombinator.com` found none, so it is not searched) |
+| HiringCafe | 1 | From Google Jobs (the site is `hiringcafe.com`). Google returns no HiringCafe postings for a `site:` search |
+| Welcome to the Jungle | 0 | Google returned only its home pages, no postings |
+| Startup.jobs | 0 | Google returned no Startup.jobs postings |
+
+Each app search uses up to 6 SerpApi searches for the boards (1 shared Google Jobs search and 1 site search per board), on top of Google Jobs' own searches.
+
 ### External search (links only)
 
 These platforms offer no public API or feed, and their terms don't allow automated collection (several also block it in `robots.txt` or with bot protection), so the app **does not scrape them**. Instead it builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**. Internshala, LinkedIn, Indeed and Glassdoor listings also come in through **Google Jobs** once its key is set; those platforms then show as searchable, and choosing one runs Google Jobs too.
@@ -163,14 +188,9 @@ These platforms offer no public API or feed, and their terms don't allow automat
 | Platform | Notes |
 |---|---|
 | Internshala | Keyword and work-from-home search links. Listings come in through Google Jobs |
-| HiringCafe | Search link per role |
-| Welcome to the Jungle | Search filtered to internships |
-| Wellfound | Needs a Wellfound login. Also a Google `site:` search. Many Wellfound startups are reachable through **Company career boards** |
-| Y Combinator – Work at a Startup | Needs a login. YC's public job board is linked too. Many YC companies hire through Ashby, Lever or Greenhouse, so add them to `COMPANY_BOARDS` |
 | LinkedIn Jobs | Search link per role and country. Listings come in through Google Jobs |
 | Indeed | The Indeed Publisher API is closed to new developers. Search link per role and country. Listings come in through Google Jobs |
 | Glassdoor | Search link per role. Listings come in through Google Jobs |
-| Startup.jobs | Search link |
 | Handshake | Needs a university account |
 | AICTE Internship Portal | Needs a student login |
 
@@ -380,7 +400,8 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 
 ## Known limitations
 
-- **Some platforms are search links only.** HiringCafe, Welcome to the Jungle, Wellfound, Work at a Startup, Startup.jobs, Handshake and AICTE offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**), or when an aggregator happens to return them. Internshala, LinkedIn, Indeed and Glassdoor listings need the Google Jobs key.
+- **Some platforms are search links only.** Handshake and AICTE need a student login and offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**).
+- **The startup boards depend on Google's index.** Wellfound and Work at a Startup return real postings through SerpApi; HiringCafe returns few, and Welcome to the Jungle and Startup.jobs returned none in testing, so for those the search links remain the main way in. Internshala, LinkedIn, Indeed and Glassdoor listings need the Google Jobs key.
 - **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
 - **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
 - **Provider formats can change.** Adapters are tested against recorded responses. Run `npm run test:live` now and then to catch changes.

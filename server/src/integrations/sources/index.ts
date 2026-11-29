@@ -9,6 +9,7 @@ import { googlejobs } from './googlejobs.js';
 import { adzuna } from './adzuna.js';
 import { jooble } from './jooble.js';
 import { externalSources } from './external.js';
+import { boardSources } from './serpboards.js';
 
 /**
  * Every source is an independent adapter. To add a website, write an adapter
@@ -26,6 +27,8 @@ export const ADAPTERS: SourceAdapter[] = [
   googlejobs,
   adzuna,
   jooble,
+  // Startup boards without an API, searched through SerpApi (Google's index), with search links as fallback.
+  ...boardSources,
   ...externalSources,
 ];
 
