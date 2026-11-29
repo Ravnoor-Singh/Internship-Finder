@@ -3,6 +3,7 @@ import { parseLocation } from '../../utils/geo.js';
 import { inferEmploymentType, inferExperienceLevel, inferWorkMode, looksLikeInternship, parseDate, parseStipend } from '../../utils/jobParse.js';
 import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { platformName } from './platforms.js';
+import { planLocations, planSearches, reportCoverage, rolePhrases } from './searchPlan.js';
 import { withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface JoobleJob {
@@ -30,12 +31,14 @@ export const jooble: SourceAdapter = {
   missingCredentials: () => (env.JOOBLE_API_KEY ? [] : ['JOOBLE_API_KEY']),
   regions: ['Worldwide'],
   isConfigured: () => Boolean(env.JOOBLE_API_KEY),
-  async search(q, { http }) {
-    const locations = q.countries.slice(0, 2);
-    if (!locations.length) locations.push('India');
+  async search(q, ctx) {
+    const { http } = ctx;
+    const plan = planSearches(rolePhrases(q), planLocations(q, 'India'), env.SEARCH_QUERY_BUDGET);
+    reportCoverage(ctx, plan);
     const out: RawJob[] = [];
-    for (const location of locations) {
-      for (const keywords of q.queries.slice(0, 2)) {
+    for (const { phrase: keywords, location: loc } of plan.items) {
+      const location = loc!;
+      {
         const data = await http.postJson<{ jobs?: JoobleJob[] }>(
           `https://jooble.org/api/${encodeURIComponent(env.JOOBLE_API_KEY)}`,
           { keywords, location, page: 1 },

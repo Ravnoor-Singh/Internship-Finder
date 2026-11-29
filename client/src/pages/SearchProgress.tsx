@@ -93,6 +93,15 @@ export default function SearchProgress() {
                   <p className="text-sm font-medium text-zinc-800">{x.name}</p>
                   {x.status === 'error' && <p className="text-xs text-red-600">{x.error}</p>}
                   {x.status === 'skipped' && <p className="text-xs text-amber-700">{x.error}</p>}
+                  {x.coverage && x.coverage.searched.length > 0 && (
+                    <p className="text-xs text-zinc-500">
+                      Searched {x.coverage.searched.length} role/country search{x.coverage.searched.length === 1 ? '' : 'es'}
+                      {x.coverage.skipped.length > 0 && <span className="text-amber-700"> · {x.coverage.skipped.length} left out (search budget): {x.coverage.skipped.slice(0, 4).join(', ')}{x.coverage.skipped.length > 4 ? '…' : ''}</span>}
+                    </p>
+                  )}
+                  {x.coverage && x.coverage.unsupported.length > 0 && (
+                    <p className="text-xs text-amber-700">Not available here: {x.coverage.unsupported.join(', ')}</p>
+                  )}
                 </div>
                 <div className="text-right text-xs text-zinc-500">
                   {x.status === 'ok' && <Badge tone="green">{x.found} found</Badge>}

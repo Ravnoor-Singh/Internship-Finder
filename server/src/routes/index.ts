@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { requireDatabase } from '../middleware/error.js';
@@ -26,10 +27,17 @@ api.get('/health', (_req, res) => {
   res.status(db === 'connected' ? 200 : 503).json({ ok: db === 'connected', time: new Date().toISOString(), db, ai: aiEnabled(), email: mailConfigured(), fx: fxInfo(), maxUploadMb: env.MAX_UPLOAD_MB });
 });
 
+/** Constant-time comparison, so the response time does not reveal how much of a secret matched. */
+function sameSecret(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /* Scheduled searches and reminders, called by Vercel Cron (or any scheduler) with the CRON_SECRET. */
 api.get('/cron/scheduled-searches', async (req, res) => {
   if (!env.CRON_SECRET) return res.status(503).json({ message: 'Scheduled searches are not configured (CRON_SECRET is not set).', code: 'CRON_DISABLED' });
-  if (req.headers.authorization !== `Bearer ${env.CRON_SECRET}`) return res.status(401).json({ message: 'Unauthorized', code: 'UNAUTHORIZED' });
+  if (!sameSecret(req.headers.authorization ?? '', `Bearer ${env.CRON_SECRET}`)) return res.status(401).json({ message: 'Unauthorized', code: 'UNAUTHORIZED' });
   if (mongoose.connection.readyState !== 1) return res.status(503).json({ message: 'Database not connected', code: 'DB_UNAVAILABLE' });
   await runDueSearches();
   await sendFollowUpReminders();

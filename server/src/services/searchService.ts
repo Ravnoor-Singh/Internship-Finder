@@ -1,7 +1,7 @@
 import pLimit from 'p-limit';
 import type { Types } from 'mongoose';
 import { ADAPTERS, activeSourceKeys, getAdapter } from '../integrations/sources/index.js';
-import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
+import type { SearchCoverage, SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
 import { Job, JobMatch, SearchHistory } from '../models/index.js';
 import { http } from '../utils/http.js';
 import { logger } from '../utils/logger.js';
@@ -122,8 +122,10 @@ async function runSearch(
       limit(async () => {
         const started = Date.now();
         await SearchHistory.updateOne({ _id: historyId, 'sources.key': adapter.key }, { $set: { 'sources.$.status': 'running' } });
+        let coverage: SearchCoverage | undefined;
+        const sourceCtx: SourceContext = { ...ctx, report: (c) => (coverage = c) };
         try {
-          const results = await withTimeout(adapter.search!(query, ctx), SOURCE_TIMEOUT_MS, `${adapter.name} timed out`);
+          const results = await withTimeout(adapter.search!(query, sourceCtx), SOURCE_TIMEOUT_MS, `${adapter.name} timed out`);
           let stored = 0;
           for (const raw of results) {
             try {
@@ -139,7 +141,7 @@ async function runSearch(
           fetched += results.length;
           await SearchHistory.updateOne(
             { _id: historyId, 'sources.key': adapter.key },
-            { $set: { 'sources.$.status': 'ok', 'sources.$.found': stored, 'sources.$.durationMs': Date.now() - started } },
+            { $set: { 'sources.$.status': 'ok', 'sources.$.found': stored, 'sources.$.durationMs': Date.now() - started, ...(coverage ? { 'sources.$.coverage': coverage } : {}) } },
           );
           await recordSuccess(adapter, results.length, Date.now() - started, 'search');
         } catch (err) {
@@ -154,6 +156,7 @@ async function runSearch(
                 'sources.$.status': fallback ? 'skipped' : 'error',
                 'sources.$.error': fallback ? `Live search unavailable (${message}). Search links were added instead.` : message,
                 'sources.$.durationMs': Date.now() - started,
+                ...(coverage ? { 'sources.$.coverage': coverage } : {}),
               },
             },
           );

@@ -9,6 +9,8 @@ import {
 } from '../../utils/jobParse.js';
 import { canonicalizeUrl, decodeEntities, normalizeForKey } from '../../utils/text.js';
 import { platformName } from './platforms.js';
+import { DEFAULT_LOCATION, googleJobsParams, type GoogleJobsResponse } from './googlejobs.js';
+import { planLocations, planSearches, reportCoverage, rolePhrases } from './searchPlan.js';
 import { serpSearch } from './serpapi.js';
 import { withinDays, type ExternalLink, type RawJob, type SearchQuery, type SourceAdapter } from './types.js';
 
@@ -106,9 +108,8 @@ export function namesPastSeason(title: string, now = new Date()): boolean {
 }
 
 /** The search phrase: the user's main role, always as an internship. */
-export function boardTerm(q: SearchQuery): string {
-  // queries[0] is the user's own first role as a search phrase ("Full Stack Developer").
-  const role = (q.queries[0] ?? 'software engineer').replace(/\b(intern(ship)?s?)\b/gi, '').replace(/\s+/g, ' ').trim();
+export function boardTerm(phrase: string): string {
+  const role = phrase.replace(/\b(intern(ship)?s?)\b/gi, '').replace(/\s+/g, ' ').trim();
   return `${role || 'software engineer'} intern`;
 }
 
@@ -249,22 +250,32 @@ function makeBoard(def: BoardDef): SourceAdapter {
     internshipFocused: def.internshipFocused,
     isConfigured: () => Boolean(env.SERPAPI_API_KEY),
     externalLinks: def.links,
-    async search(q, { http }) {
-      const term = boardTerm(q);
-      const location = q.countries[0];
-      // Same parameters for every board, so the five boards share one cached Google Jobs search.
+    async search(q, ctx) {
+      const { http } = ctx;
+      const phrases = rolePhrases(q);
+      // Google Jobs: the same role x country plan and request parameters as the Google Jobs source,
+      // so all five boards (and that source) share one cached SerpApi call per combination.
+      const jobsPlan = planSearches(phrases, planLocations(q, DEFAULT_LOCATION), env.SEARCH_QUERY_BUDGET);
+      // "site:" searches do not depend on the country, so they run once per role, within their own budget.
+      const sitePhrases = phrases.slice(0, env.SERPAPI_SITE_QUERY_BUDGET);
+      const siteSkipped = phrases.slice(env.SERPAPI_SITE_QUERY_BUDGET).map((p) => `site search: ${p}`);
+      reportCoverage(ctx, jobsPlan, { skipped: siteSkipped });
       // Site searches run one domain at a time: Google ignores "(site:a OR site:b)" here.
-      const [jobs, ...webs] = await Promise.all([
-        serpSearch<{ jobs_results?: SerpJobsResult[]; error?: string }>({ engine: 'google_jobs', q: term, location, hl: 'en' }, http),
-        ...(def.siteDomains ?? def.domains).map((d) =>
-          serpSearch<{ organic_results?: SerpOrganicResult[]; error?: string }>({ engine: 'google', q: `site:${d} ${term}`, num: 20, hl: 'en' }, http),
+      const [jobsPages, webs] = await Promise.all([
+        Promise.all(jobsPlan.items.map((p) => serpSearch<GoogleJobsResponse>(googleJobsParams(q, p.phrase, p.location), http))),
+        Promise.all(
+          sitePhrases.flatMap((phrase) =>
+            (def.siteDomains ?? def.domains).map((d) =>
+              serpSearch<{ organic_results?: SerpOrganicResult[]; error?: string }>({ engine: 'google', q: `site:${d} ${boardTerm(phrase)}`, num: 20, hl: 'en' }, http),
+            ),
+          ),
         ),
       ]);
       const out: RawJob[] = [];
       const seenUrl = new Set<string>();
       const seenRole = new Set<string>();
       const candidates = [
-        ...(jobs.jobs_results ?? []).map((j) => fromGoogleJobs(def, j)),
+        ...jobsPages.flatMap((page) => (page.jobs_results ?? []).map((j) => fromGoogleJobs(def, j as SerpJobsResult))),
         ...webs.flatMap((w) => (w.organic_results ?? []).map((r) => fromOrganic(def, r))),
       ];
       for (const job of candidates) {
@@ -282,13 +293,17 @@ function makeBoard(def: BoardDef): SourceAdapter {
 }
 
 const google = (site: string, q: string) => `https://www.google.com/search?q=${enc(`site:${site} ${q}`)}`;
-const topQueries = (q: SearchQuery, n = 2) => q.queries.slice(0, n);
+/** The user's first roles as search phrases (all roles are searched; links are kept to a useful few). */
+const linkRoles = (q: SearchQuery, n = 2) => rolePhrases(q).slice(0, n);
+/** " Germany" for a Google search when the user picked countries (the first one), else nothing. */
+const where = (q: SearchQuery) => (q.countries[0] ? ` ${q.countries[0]}` : '');
+const isSoftware = (p: string) => /software (engineer|developer|development)/i.test(p);
 
 export const boardSources: SourceAdapter[] = [
   makeBoard({
     key: 'hiringcafe',
     name: 'HiringCafe',
-    homepage: 'https://hiring.cafe/',
+    homepage: 'https://hiringcafe.com/',
     description: 'Job search engine that indexes company career pages.',
     regions: ['Worldwide'],
     // The site lives at hiringcafe.com; hiring.cafe is accepted too.
@@ -296,9 +311,9 @@ export const boardSources: SourceAdapter[] = [
     siteDomains: ['hiringcafe.com'],
     posting: /^\/(viewjob|job|jobs)\/[^/]+/i,
     links: (q) =>
-      topQueries(q).map((t) => ({
-        label: `HiringCafe: "${t}"`,
-        url: `https://hiringcafe.com/?searchState=${enc(JSON.stringify({ searchQuery: t }))}`,
+      linkRoles(q).map((t) => ({
+        label: `HiringCafe: "${t} intern"`,
+        url: `https://hiringcafe.com/?searchState=${enc(JSON.stringify({ searchQuery: `${t} intern` }))}`,
       })),
   }),
   makeBoard({
@@ -311,7 +326,7 @@ export const boardSources: SourceAdapter[] = [
     posting: /^\/[a-z]{2}(-[a-z]{2})?\/companies\/[^/]+\/jobs\/[^/]+/i,
     companyFromPath: /\/companies\/([^/]+)\//i,
     links: (q) =>
-      topQueries(q).map((t) => ({
+      linkRoles(q).map((t) => ({
         label: `Welcome to the Jungle: "${t}" (internships)`,
         url: `https://www.welcometothejungle.com/en/jobs?query=${enc(t)}&refinementList%5Bcontract_type%5D%5B%5D=internship`,
       })),
@@ -325,9 +340,11 @@ export const boardSources: SourceAdapter[] = [
     domains: ['wellfound.com'],
     posting: /^\/(company\/[^/]+\/)?jobs\/\d+[^/]*/i,
     companyFromPath: /\/company\/([^/]+)\//i,
+    // Wellfound's own search needs a login, so the role- and country-specific search is a Google
+    // "site:" search of its public job pages; its software engineer role page is added for those roles.
     links: (q) => [
-      { label: 'Wellfound: software engineer roles', url: 'https://wellfound.com/role/r/software-engineer' },
-      ...topQueries(q).map((t) => ({ label: `Wellfound via Google: "${t}"`, url: google('wellfound.com/jobs', t) })),
+      ...linkRoles(q).map((t) => ({ label: `Wellfound via Google: "${t} intern"${where(q)}`, url: google('wellfound.com/jobs', `"${t} intern"${where(q)}`) })),
+      ...(linkRoles(q).some(isSoftware) ? [{ label: 'Wellfound: software engineer roles', url: 'https://wellfound.com/role/r/software-engineer' }] : []),
     ],
   }),
   makeBoard({
@@ -343,9 +360,9 @@ export const boardSources: SourceAdapter[] = [
     posting: /^\/(companies\/[^/]+\/jobs\/[^/]+|jobs\/\d+[^/]*)/i,
     companyFromPath: /\/companies\/([^/]+)\/jobs\//i,
     links: (q) => [
+      ...linkRoles(q).map((t) => ({ label: `Work at a Startup via Google: "${t} intern"`, url: google('workatastartup.com/jobs', `"${t} intern"`) })),
       { label: 'Work at a Startup: internships', url: 'https://www.workatastartup.com/jobs?jobType=internship' },
-      { label: 'YC jobs: software engineer', url: 'https://www.ycombinator.com/jobs/role/software-engineer' },
-      ...topQueries(q, 1).map((t) => ({ label: `YC jobs via Google: "${t}"`, url: google('ycombinator.com/companies', `${t} jobs`) })),
+      ...(linkRoles(q).some(isSoftware) ? [{ label: 'YC jobs: software engineer', url: 'https://www.ycombinator.com/jobs/role/software-engineer' }] : []),
     ],
   }),
   makeBoard({
@@ -357,6 +374,6 @@ export const boardSources: SourceAdapter[] = [
     domains: ['startup.jobs'],
     // startup.jobs/<title>-<company>-<numeric id>
     posting: /^\/[a-z0-9-]+-\d{4,}\/?$/i,
-    links: (q) => topQueries(q, 1).map((t) => ({ label: `Startup.jobs: "${t}"`, url: `https://startup.jobs/?q=${enc(t)}` })),
+    links: (q) => linkRoles(q).map((t) => ({ label: `Startup.jobs: "${t} intern"`, url: `https://startup.jobs/?q=${enc(`${t} intern`)}` })),
   }),
 ];

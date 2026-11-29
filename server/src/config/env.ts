@@ -18,6 +18,12 @@ const schema = z.object({
   COMPANY_BOARDS: z.string().optional().default(''),
   /** Aggregator APIs that bring in listings from LinkedIn, Indeed, Glassdoor and others. Each is skipped while its key is empty. */
   SERPAPI_API_KEY: z.string().trim().optional().default(''),
+  /** How long SerpApi answers are reused, in hours (the plan has a monthly search quota). */
+  SERPAPI_CACHE_TTL_HOURS: z.coerce.number().min(0.25).max(168).default(6),
+  /** Most provider requests one source makes per search (role x country combinations beyond this are skipped and reported). */
+  SEARCH_QUERY_BUDGET: z.coerce.number().int().min(1).max(30).default(6),
+  /** Most "site:" Google searches each startup board makes per search (one per role). */
+  SERPAPI_SITE_QUERY_BUDGET: z.coerce.number().int().min(0).max(10).default(2),
   ADZUNA_APP_ID: z.string().trim().optional().default(''),
   ADZUNA_APP_KEY: z.string().trim().optional().default(''),
   JOOBLE_API_KEY: z.string().trim().optional().default(''),

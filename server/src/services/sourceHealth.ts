@@ -110,6 +110,9 @@ export function describeSourceError(a: SourceAdapter, err: unknown): { kind: str
       case 'auth':
         return { kind: 'auth', message: creds ? `The provider rejected the API key (HTTP ${err.upstreamStatus}). Check ${creds} in server/.env.` : `Access was refused (HTTP ${err.upstreamStatus}).` };
       case 'rate_limit':
+        if (/quota/i.test(err.message)) {
+          return { kind: 'rate_limit', message: 'Monthly search quota used up (SerpApi). Cached results and search links are used until it resets.' };
+        }
         return { kind: 'rate_limit', message: 'Rate limit reached (HTTP 429). Results are cached; try again later.' };
       case 'not_found':
         return { kind: 'not_found', message: `The provider's endpoint was not found (HTTP ${err.upstreamStatus}). Its API may have changed.` };
@@ -212,12 +215,36 @@ export interface TestResult {
   durationMs: number;
   samples: { title: string; company: string; applyUrl: string }[];
   error?: string;
+  /** Link-only sources: their generated search links, checked offline (https, on the site or a Google search). */
+  linkCheck?: { total: number; valid: number; invalid: string[] };
+}
+
+/** A generated search link is usable when it is https and opens the site itself or a Google search. */
+export function isSafeSearchLink(url: string, homepage: string): boolean {
+  try {
+    const u = new URL(url);
+    const site = new URL(homepage).hostname.replace(/^www\./, '').split('.').slice(-2).join('.');
+    const host = u.hostname.replace(/^www\./, '');
+    return u.protocol === 'https:' && !u.username && (host === site || host.endsWith(`.${site}`) || host === 'google.com');
+  } catch {
+    return false;
+  }
 }
 
 /** Calls one source for real with the probe query and records the outcome. */
 export async function testSource(a: SourceAdapter, ctx: SourceContext): Promise<TestResult> {
   const base = { key: a.key, name: a.name, count: 0, durationMs: 0, samples: [] as TestResult['samples'] };
-  if (a.mode === 'external' || !a.search) return { ...base, ...sourceStatus(a) };
+  if (a.mode === 'external' || !a.search) {
+    // Nothing to call: check the search links it generates instead (no request is made).
+    const links = a.externalLinks?.(probeQuery()) ?? [];
+    const bad = links.filter((l) => !isSafeSearchLink(l.url, a.homepage));
+    return {
+      ...base,
+      ...sourceStatus(a),
+      linkCheck: { total: links.length, valid: links.length - bad.length, invalid: bad.map((l) => l.label) },
+      ...(links.length && !bad.length ? {} : { error: links.length ? `${bad.length} of ${links.length} search links are not valid` : 'No search links were generated' }),
+    };
+  }
   const missing = missingCredentials(a);
   if (missing.length) return { ...base, ...sourceStatus(a) };
   const started = Date.now();

@@ -54,7 +54,7 @@ export default function Sources() {
     <div>
       <PageHeader
         title="Job sources"
-        description="Which websites return real listings right now. We only use official APIs and public feeds, and never bypass logins or anti-bot protection."
+        description="Which websites return real listings right now. Listings come from official APIs, public feeds and a permitted search provider (SerpApi, which reads Google's index). Sites that need a login, or allow none of these, get search links you open yourself; their listings are not imported. We never bypass logins or anti-bot protection."
         actions={
           <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} onClick={() => testAll.mutate()}>
             {testAll.isPending ? 'Testing sources…' : 'Refresh sources'}
@@ -88,7 +88,8 @@ export default function Sources() {
               <tbody className="divide-y divide-zinc-100">
                 {sorted.map((s) => {
                   const r = results[s.key];
-                  const canTest = s.mode !== 'external' && s.status !== 'needs_key';
+                  // Link-only sources are "tested" by checking the search links they generate (no request is made).
+                  const canTest = s.status !== 'needs_key' || s.mode === 'external';
                   return (
                     <tr key={s.key} className="align-top">
                       <td className="px-4 py-3">
@@ -117,6 +118,11 @@ export default function Sources() {
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
                         {s.mode === 'external' ? <span className="text-zinc-400">{s.coveredBy.length ? 'Via aggregator' : 'Links only'}</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
                         {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
+                        {r?.linkCheck ? (
+                          <p className={`text-xs ${r.linkCheck.valid === r.linkCheck.total && r.linkCheck.total > 0 ? 'text-zinc-500' : 'text-red-600'}`}>
+                            {r.linkCheck.valid} of {r.linkCheck.total} search links valid
+                          </p>
+                        ) : null}
                         {r?.samples.length ? (
                           <ul className="mt-1 max-w-[220px] space-y-0.5 text-xs text-zinc-500">
                             {r.samples.map((x) => (
@@ -137,7 +143,7 @@ export default function Sources() {
                             disabled={testAll.isPending || (testing !== null && testing !== s.key)}
                             onClick={() => testOne.mutate(s.key)}
                           >
-                            Test connection
+                            {s.mode === 'external' ? 'Check links' : 'Test connection'}
                           </Button>
                         )}
                         {/* Opens the source's own search for the user's roles (its first prepared search link). */}
@@ -160,7 +166,8 @@ export default function Sources() {
       )}
       <p className="mt-4 text-xs text-zinc-500">
         "Test connection" sends one real request with a broad internship query ("Software Engineer Intern") and records the result. A source is only marked Searchable after it has
-        returned real listings. Provider responses are cached for 1–6 hours to respect rate limits.
+        returned real listings. "Check links" verifies the search links a link-only source generates, without contacting the site. Provider responses are cached for 1–6 hours to
+        respect rate limits and the SerpApi search quota.
       </p>
     </div>
   );

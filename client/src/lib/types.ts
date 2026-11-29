@@ -112,6 +112,7 @@ export interface SourceRun {
   error?: string;
   durationMs?: number;
   externalLinks: { label: string; url: string }[];
+  coverage?: SearchCoverage;
 }
 
 export interface SearchRecord {
@@ -162,6 +163,13 @@ export interface SourceInfo {
   coveredBy: string[];
 }
 
+/** What a source searched in one search run ("role · country"), left out for its budget, or could not serve. */
+export interface SearchCoverage {
+  searched: string[];
+  skipped: string[];
+  unsupported: string[];
+}
+
 export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';
 
 export interface SourceTestResult {
@@ -174,6 +182,8 @@ export interface SourceTestResult {
   durationMs: number;
   samples: { title: string; company: string; applyUrl: string }[];
   error?: string;
+  /** Link-only sources: their generated search links, checked without calling the site. */
+  linkCheck?: { total: number; valid: number; invalid: string[] };
 }
 
 export interface ResumeAnalysis {

@@ -96,6 +96,9 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `MAX_UPLOAD_MB` | – | CV size limit, default `8` (`4` on Vercel) |
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
 | `SERPAPI_API_KEY` | optional | Google Jobs through SerpAPI. Brings in Internshala, LinkedIn, Indeed and Glassdoor listings, and searches the five startup boards (see [Aggregators](#aggregators-optional-api-key) and [Startup boards](#startup-boards-through-serpapi)) |
+| `SERPAPI_CACHE_TTL_HOURS` | – | How long SerpApi answers are reused, default `6` |
+| `SEARCH_QUERY_BUDGET` | – | Most role × country requests one source makes per search, default `6` (Google Jobs, Adzuna, Jooble, and the boards' Google Jobs part). Combinations beyond it are listed as skipped on the search page |
+| `SERPAPI_SITE_QUERY_BUDGET` | – | Most `site:` searches per startup board per search (one per role), default `2` |
 | `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna job search API |
 | `JOOBLE_API_KEY` | optional | Jooble job search API |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
@@ -168,7 +171,9 @@ HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator (Work at a Startup) a
 
 Only internships are kept. Each listing links to the original posting on the board, and duplicates are removed by URL and by title + company. Titles that name a season that is already over (such as "Summer 2026" in November 2026) are dropped, because Google keeps old postings indexed.
 
-**Caching:** every SerpApi response is stored in MongoDB (`apicaches` collection) for 6 hours, keyed by its request parameters without the API key, so a repeated search costs nothing. "No results" answers are cached too.
+**Caching and quota:** every SerpApi call (Google Jobs and the boards) goes through one service (`sources/serpapi.ts`). Answers are cached in memory and in MongoDB (`apicaches`) for `SERPAPI_CACHE_TTL_HOURS`, keyed by the request parameters without the API key; "no results" is cached too, failures never are. Identical requests running at the same time share one call: within an instance through a shared promise, across serverless instances through a short-lived lock document in MongoDB. Google Jobs and the five boards send identical Google Jobs requests, so they share one call per role × country.
+
+**Roles and countries:** every selected role and country is considered. Each source has a request budget (`SEARCH_QUERY_BUDGET`); when there are more role × country combinations than that, the budget is spread so that every role and every country is searched at least once before any repeats, and the combinations left out are listed on the search page.
 
 **Fallback:** without the key, or when SerpApi fails or the monthly quota is used up, the board's search links are added to the search instead, as before. The search never fails because of it.
 
@@ -182,7 +187,7 @@ Only internships are kept. Each listing links to the original posting on the boa
 | Welcome to the Jungle | 0 | Google returned only its home pages, no postings |
 | Startup.jobs | 0 | Google returned no Startup.jobs postings |
 
-Each app search uses up to 6 SerpApi searches for the boards (1 shared Google Jobs search and 1 site search per board), on top of Google Jobs' own searches.
+With the default budgets a search costs at most 16 SerpApi searches in total: 6 Google Jobs searches shared by Google Jobs and all five boards, and 2 site searches per board. A repeat within the cache time costs nothing.
 
 ### External search (links only)
 
@@ -404,6 +409,7 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 ## Known limitations
 
 - **Some platforms are search links only.** Handshake and AICTE need a student login and offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**).
+- **Google Jobs returns nothing for European countries.** Live tests for Germany (also with a city and country code), the Netherlands, Switzerland and Norway came back empty, while Singapore and India returned listings. For Europe, rely on the company boards, the remote boards, Welcome to the Jungle and Adzuna (add its key: it serves Germany, the Netherlands, Switzerland, the UK, France and more).
 - **The startup boards depend on Google's index.** Wellfound and Work at a Startup return real postings through SerpApi; HiringCafe returns few, and Welcome to the Jungle and Startup.jobs returned none in testing, so for those the search links remain the main way in. Internshala, LinkedIn, Indeed and Glassdoor listings need the Google Jobs key.
 - **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
 - **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
