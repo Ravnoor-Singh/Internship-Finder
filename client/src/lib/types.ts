@@ -158,6 +158,8 @@ export interface SourceInfo {
   lastTrigger?: 'search' | 'test';
   consecutiveFailures: number;
   externalLinks: { label: string; url: string }[];
+  /** External platforms: aggregator sources whose results include this platform's listings. */
+  coveredBy: string[];
 }
 
 export type SourceStatus = 'searchable' | 'needs_key' | 'external' | 'unavailable' | 'error' | 'not_tested';

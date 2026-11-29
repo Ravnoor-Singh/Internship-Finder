@@ -159,15 +159,15 @@ describe('preferences', () => {
     const def = (await agent.get('/api/preferences')).body.preferences;
     const saved = await agent.put('/api/preferences').send({ ...def, roles: ['Web Developer Intern'], sources: ['himalayas', 'jobicy', 'googlejobs', 'internshala'] });
     expect(saved.status).toBe(200);
-    expect(saved.body.preferences.sources).toEqual(['himalayas', 'internshala']);
+    expect(saved.body.preferences.sources).toEqual(['himalayas', 'googlejobs', 'internshala']);
     // A selection saved before the removal (only removed sources) still reads cleanly...
     const { UserPreferences } = await import('../src/models/index.js');
-    await UserPreferences.updateOne({ user: id }, { $set: { sources: ['adzuna', 'jooble'] } });
+    await UserPreferences.updateOne({ user: id }, { $set: { sources: ['arbeitnow', 'jobicy'] } });
     const read = (await agent.get('/api/preferences')).body.preferences;
     expect(read.sources).toEqual([]);
     expect(read.roles).toEqual(['Web Developer Intern']);
     // ...and the database record itself is left untouched.
-    expect((await UserPreferences.findOne({ user: id }).lean())!.sources).toEqual(['adzuna', 'jooble']);
+    expect((await UserPreferences.findOne({ user: id }).lean())!.sources).toEqual(['arbeitnow', 'jobicy']);
   });
 
   it('saves and validates preferences', async () => {
@@ -227,7 +227,7 @@ describe('discovery, matching, dashboard and tracking', () => {
       'frankfurter': { rates: { INR: 93, EUR: 0.91, GBP: 0.76 } },
     });
     const history = await startSearch(new mongoose.Types.ObjectId(userId), {
-      // 'jobicy' and 'googlejobs' were removed from the app: they must be ignored, not searched.
+      // 'jobicy' was removed from the app: it must be ignored, not searched. 'googlejobs' has no key here.
       sources: ['remotive', 'remoteok', 'himalayas', 'weworkremotely', 'simplify', 'internshala', 'jobicy', 'googlejobs'],
     }, { http });
     const done = await waitFor(async () => {
@@ -241,7 +241,8 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.himalayas.found).toBe(1);
     expect(byKey.internshala.status).toBe('external');
     expect(byKey.internshala.externalLinks.length).toBeGreaterThan(0);
-    expect(byKey.googlejobs).toBeUndefined();
+    expect(byKey.googlejobs.status).toBe('skipped');
+    expect(byKey.googlejobs.error).toMatch(/SERPAPI_API_KEY/);
     expect(byKey.jobicy).toBeUndefined();
     expect(http.calls.some((u) => /jobicy|serpapi|adzuna|jooble|arbeitnow/.test(u))).toBe(false);
     expect(done.totals.unique).toBeGreaterThanOrEqual(4);
@@ -259,8 +260,11 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.remotive.lastResultsAt).toBeTruthy();
     expect(byKey.remoteok).toMatchObject({ status: 'error', consecutiveFailures: 1 });
     expect(byKey.remoteok.lastError).toMatch(/503/);
-    for (const removed of ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble']) expect(byKey[removed]).toBeUndefined();
-    expect(res.body.sources.some((s: { status: string }) => s.status === 'needs_key')).toBe(false);
+    for (const removed of ['arbeitnow', 'jobicy']) expect(byKey[removed]).toBeUndefined();
+    expect(byKey.googlejobs).toMatchObject({ status: 'needs_key', runnable: false, missingCredentials: ['SERPAPI_API_KEY'] });
+    expect(byKey.adzuna).toMatchObject({ status: 'needs_key', missingCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'] });
+    // LinkedIn listings would come in through Google Jobs, which has no key here.
+    expect(byKey.linkedin).toMatchObject({ status: 'needs_key', mode: 'external', missingCredentials: ['SERPAPI_API_KEY'], coveredBy: ['googlejobs'] });
     expect(byKey.internshala).toMatchObject({ status: 'external', runnable: false, method: 'External search links' });
     // Never queried in this test run, so it must not claim to work.
     expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
@@ -284,7 +288,9 @@ describe('discovery, matching, dashboard and tracking', () => {
   it('tests a single source connection and refuses external-only or unknown sources', async () => {
     await agent.post('/api/sources/internshala/test').expect(400);
     await agent.post('/api/sources/not-a-source/test').expect(404);
-    await agent.post('/api/sources/googlejobs/test').expect(404); // removed source
+    await agent.post('/api/sources/jobicy/test').expect(404); // removed source
+    const keyed = await agent.post('/api/sources/googlejobs/test').expect(200);
+    expect(keyed.body.result).toMatchObject({ status: 'needs_key', count: 0 });
 
     const { testSource } = await import('../src/services/sourceHealth.js');
     const { remotive } = await import('../src/integrations/sources/remotive.js');

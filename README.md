@@ -95,6 +95,9 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `FILE_STORAGE_DIR` | – | Folder older versions used for CVs and reports, default `./storage`. New files are stored in MongoDB |
 | `MAX_UPLOAD_MB` | – | CV size limit, default `8` (`4` on Vercel) |
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
+| `SERPAPI_API_KEY` | optional | Google Jobs through SerpAPI. Brings in LinkedIn, Indeed and Glassdoor listings (see [Aggregators](#aggregators-optional-api-key)) |
+| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna job search API |
+| `JOOBLE_API_KEY` | optional | Jooble job search API |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
 | `AI_API_KEY` / `AI_MODEL` | optional | Anthropic API key. If set, Claude improves CV analysis. Without it, a built-in rule-based analyzer is used |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | optional | Email for password resets and job alerts. If `SMTP_HOST` is empty, reset links are printed to the server console |
@@ -105,6 +108,9 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 Where to get keys:
 
 - Anthropic: <https://console.anthropic.com/>
+- SerpAPI: <https://serpapi.com/>
+- Adzuna: <https://developer.adzuna.com/>
+- Jooble: <https://jooble.org/api/about>
 
 `GET /api/health` reports whether AI analysis and email are configured, and which exchange-rate source is in use.
 
@@ -122,7 +128,7 @@ The app shows each source's **verified** state. It comes from real requests to t
 |---|---|
 | **Searchable** | Returned real listings in a verified request (a search or "Test connection") |
 | **Not tested** | Implemented and ready, but not queried yet, or connected without returning listings yet |
-| **Needs API key** | Implemented, but the server is missing a key it needs (no current source needs one; the state is kept for future integrations) |
+| **Needs API key** | Implemented, but the server is missing a key it needs. For LinkedIn, Indeed and Glassdoor this means the Google Jobs key is not set yet |
 | **External search** | No permitted direct access. Opens targeted search links; listings are not imported |
 | **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
 | **Unavailable** | Failed 3 times in a row |
@@ -140,9 +146,19 @@ The **Job sources** page shows a health table (status, last successful search, r
 | **Remote OK** | Official public JSON API | Remote jobs. Links back to Remote OK as its terms require. Cached 2 h |
 | **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Groww and more, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
 
+### Aggregators (optional API key)
+
+These official APIs index listings from many other sites, including some that can't be searched directly. Each is skipped (shown as **Needs API key**) until its key is set in `server/.env` locally, or in the Vercel project's environment variables. Every listing keeps its original apply link, and the site it came from is shown as "via LinkedIn", "via Indeed" and so on.
+
+| Source | Key | Notes |
+|---|---|---|
+| **Google Jobs (SerpAPI)** | `SERPAPI_API_KEY` from [serpapi.com](https://serpapi.com/) | Google Jobs indexes LinkedIn, Indeed, Glassdoor, Naukri and company career sites, so their listings appear in your results. Free plan: 250 searches a month; each app search uses up to 6. Cached 6 h |
+| **Adzuna** | `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` from [developer.adzuna.com](https://developer.adzuna.com/) | Strong coverage of India, the UK, Europe, the US and more. Adzuna doesn't say which site a listing came from. Estimated salaries are ignored. Cached 3 h |
+| **Jooble** | `JOOBLE_API_KEY` from [jooble.org/api/about](https://jooble.org/api/about) | Worldwide aggregator. Shows the site each listing came from. Cached 3 h |
+
 ### External search (links only)
 
-These platforms offer no public API or feed, and their terms don't allow automated collection (several also block it in `robots.txt` or with bot protection), so the app **does not scrape them**. Instead it builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**.
+These platforms offer no public API or feed, and their terms don't allow automated collection (several also block it in `robots.txt` or with bot protection), so the app **does not scrape them**. Instead it builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**. LinkedIn, Indeed and Glassdoor listings also come in through **Google Jobs** once its key is set; those platforms then show as searchable, and choosing one runs Google Jobs too.
 
 | Platform | Notes |
 |---|---|
@@ -151,9 +167,9 @@ These platforms offer no public API or feed, and their terms don't allow automat
 | Welcome to the Jungle | Search filtered to internships |
 | Wellfound | Needs a Wellfound login. Also a Google `site:` search. Many Wellfound startups are reachable through **Company career boards** |
 | Y Combinator – Work at a Startup | Needs a login. YC's public job board is linked too. Many YC companies hire through Ashby, Lever or Greenhouse, so add them to `COMPANY_BOARDS` |
-| LinkedIn Jobs | Search link per role and country |
-| Indeed | The Indeed Publisher API is closed to new developers. Search link per role and country |
-| Glassdoor | Search link per role |
+| LinkedIn Jobs | Search link per role and country. Listings come in through Google Jobs |
+| Indeed | The Indeed Publisher API is closed to new developers. Search link per role and country. Listings come in through Google Jobs |
+| Glassdoor | Search link per role. Listings come in through Google Jobs |
 | Startup.jobs | Search link |
 | Handshake | Needs a university account |
 | AICTE Internship Portal | Needs a student login |
@@ -364,7 +380,7 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 
 ## Known limitations
 
-- **Major platforms are search links only.** Internshala, HiringCafe, Welcome to the Jungle, Wellfound, Work at a Startup, LinkedIn, Indeed, Glassdoor, Startup.jobs, Handshake and AICTE offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**).
+- **Some platforms are search links only.** Internshala, HiringCafe, Welcome to the Jungle, Wellfound, Work at a Startup, Startup.jobs, Handshake and AICTE offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**), or when an aggregator happens to return them. LinkedIn, Indeed and Glassdoor listings need the Google Jobs key.
 - **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
 - **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
 - **Provider formats can change.** Adapters are tested against recorded responses. Run `npm run test:live` now and then to catch changes.

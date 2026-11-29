@@ -13,7 +13,7 @@ import { loadMatchContext } from './userContext.js';
 import { loadRates } from './fxService.js';
 import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
-import { SOURCE_TIMEOUT_MS, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
+import { SOURCE_TIMEOUT_MS, coverageMissingCredentials, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
 
 const running = new Set<string>(); // userIds with a search in progress
 
@@ -26,6 +26,8 @@ export interface StartSearchOptions {
 /** Which adapters a search will use, given the user's selection. */
 export function selectAdapters(selected: string[] | undefined): SourceAdapter[] {
   const keys = selected?.length ? new Set(selected) : null;
+  // Choosing a platform such as LinkedIn also runs the aggregator that brings its listings in.
+  if (keys) for (const a of ADAPTERS) if (keys.has(a.key)) for (const c of a.coveredBy ?? []) keys.add(c);
   return ADAPTERS.filter((a) => !keys || keys.has(a.key));
 }
 
@@ -253,7 +255,9 @@ export function sourceCatalog() {
     regions: a.regions,
     internshipFocused: Boolean(a.internshipFocused),
     requiresCredentials: a.requiresCredentials ?? [],
-    missingCredentials: missingCredentials(a),
+    // External platforms list the aggregator key that would bring their listings in.
+    missingCredentials: a.mode === 'external' ? coverageMissingCredentials(a) : missingCredentials(a),
+    coveredBy: a.coveredBy ?? [],
     configured: a.mode === 'external' || !missingCredentials(a).length,
     /** Can be queried from the server right now (implemented, keys present). */
     runnable: a.mode !== 'external' && !missingCredentials(a).length && Boolean(a.search),
