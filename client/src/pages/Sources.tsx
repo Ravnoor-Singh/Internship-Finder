@@ -8,7 +8,7 @@ import { timeAgo } from '../lib/format';
 import { Button, Card, PageHeader, Skeleton } from '../components/ui';
 import { SOURCE_STATUS, SourceStatusBadge } from '../components/SourceStatus';
 
-const ORDER: SourceStatus[] = ['searchable', 'not_tested', 'error', 'unavailable', 'needs_key', 'external'];
+const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'error', 'unavailable', 'needs_key', 'external', 'login_required'];
 
 export default function Sources() {
   const qc = useQueryClient();
@@ -45,7 +45,9 @@ export default function Sources() {
 
   const counts = Object.fromEntries(ORDER.map((s) => [s, q.data?.filter((x) => x.status === s).length ?? 0])) as Record<SourceStatus, number>;
   // "Needs API key" only appears when some source actually needs a key.
-  const shown = ORDER.filter((s) => s !== 'needs_key' || counts[s] > 0);
+  // Only statuses that some source has right now (and always "Searchable").
+  const shown = ORDER.filter((s) => s === 'searchable' || counts[s] > 0);
+  const cols = ['', 'lg:grid-cols-1', 'lg:grid-cols-2', 'lg:grid-cols-3', 'lg:grid-cols-4', 'lg:grid-cols-5', 'lg:grid-cols-6'][Math.min(shown.length, 6)];
   const sorted = [...(q.data ?? [])].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
 
   return (
@@ -60,7 +62,7 @@ export default function Sources() {
         }
       />
 
-      <div className={`mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 ${shown.length === 6 ? 'lg:grid-cols-6' : 'lg:grid-cols-5'}`}>
+      <div className={`mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 ${cols}`}>
         {shown.map((s) => (
           <Card key={s} className="p-3.5">
             <p className="text-xs text-zinc-500">{SOURCE_STATUS[s].label}</p>
@@ -125,7 +127,7 @@ export default function Sources() {
                           </ul>
                         ) : null}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="space-y-1.5 px-4 py-3 text-right">
                         {canTest && (
                           <Button
                             size="sm"
@@ -138,6 +140,15 @@ export default function Sources() {
                             Test connection
                           </Button>
                         )}
+                        {/* Opens the source's own search for the user's roles (its first prepared search link). */}
+                        <a
+                          href={s.externalLinks[0]?.url ?? s.homepage}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-end gap-1 text-xs font-medium text-brand-700 hover:underline"
+                        >
+                          Search on site <ExternalLink className="size-3" />
+                        </a>
                       </td>
                     </tr>
                   );

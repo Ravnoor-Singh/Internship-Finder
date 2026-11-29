@@ -1,3 +1,4 @@
+import { coreOfRole } from '../../services/queryBuilder.js';
 import type { ExternalLink, SearchQuery, SourceAdapter } from './types.js';
 
 /**
@@ -40,7 +41,8 @@ export const externalSources: SourceAdapter[] = [
       const first = q.skillTerms[0] ?? q.queries[0] ?? 'software';
       const kw = topQueries(q, 2).map((t) => ({
         label: `Internshala: "${t}"`,
-        url: `https://internshala.com/internships/keywords-${slug(t.replace(/\b(intern|internship)\b/gi, '').trim() || t)}/`,
+        // Internshala's keyword pages use short category words ("keywords-full-stack").
+        url: `https://internshala.com/internships/keywords-${slug(coreOfRole(t) || t)}/`,
       }));
       return [
         ...kw,
@@ -97,6 +99,7 @@ export const externalSources: SourceAdapter[] = [
     homepage: 'https://joinhandshake.com/',
     description: 'University career network (needs a student login).',
     accessNotes: `${NO_API} Requires a university account.`,
+    loginRequired: true,
     regions: ['United States', 'United Kingdom'],
     internshipFocused: true,
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Handshake: "${t}"`, url: `https://app.joinhandshake.com/stu/postings?query=${enc(t)}` })),
@@ -107,6 +110,7 @@ export const externalSources: SourceAdapter[] = [
     homepage: 'https://internship.aicte-india.org/',
     description: "Government of India's internship portal for students of AICTE-approved institutions.",
     accessNotes: `${NO_API} Requires a student login.`,
+    loginRequired: true,
     regions: ['India'],
     internshipFocused: true,
     links: () => [{ label: 'AICTE Internship Portal', url: 'https://internship.aicte-india.org/' }],

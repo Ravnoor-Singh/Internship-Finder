@@ -21,9 +21,15 @@ function connect() {
 
 export default async function handler(req, res) {
   try {
-    await connect();
+    try {
+      await connect();
+    } catch (first) {
+      // A new instance can hit a brief network or Atlas hiccup: retry once before giving up.
+      console.warn('Database connection failed, retrying once:', first?.name ?? 'Error', first?.message ?? first);
+      await connect();
+    }
   } catch (err) {
-    console.error('Database connection failed:', err?.message ?? err);
+    console.error('Database connection failed:', err?.name ?? 'Error', err?.message ?? err);
     res.statusCode = 503;
     res.setHeader('Content-Type', 'application/json');
     res.end(

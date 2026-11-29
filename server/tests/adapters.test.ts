@@ -200,7 +200,9 @@ describe('source adapters (mocked responses)', () => {
     expect(coverageMissingCredentials(linkedin)).toEqual(['SERPAPI_API_KEY']);
     expect(linkedin.externalLinks!(q).length).toBeGreaterThan(0);
     // Platforms no aggregator covers stay link-only.
-    expect(sourceStatus(externalSources.find((s) => s.key === 'handshake')!).status).toBe('external');
+    // Platforms no aggregator covers stay link-only; these two need a login.
+    expect(sourceStatus(externalSources.find((s) => s.key === 'handshake')!).status).toBe('login_required');
+    expect(sourceStatus(externalSources.find((s) => s.key === 'aicte')!).status).toBe('login_required');
     // Choosing LinkedIn also runs Google Jobs.
     expect(selectAdapters(['linkedin']).map((a) => a.key)).toEqual(['googlejobs', 'linkedin']);
 
@@ -209,7 +211,7 @@ describe('source adapters (mocked responses)', () => {
     try {
       expect(coverageMissingCredentials(linkedin)).toEqual([]);
       expect(sourceStatus(linkedin, null, () => null).status).toBe('not_tested');
-      const verified = { lastRunAt: new Date(), lastStatus: 'ok', lastResultsAt: new Date() };
+      const verified = { lastRunAt: new Date(), lastStatus: 'ok', lastResultsAt: new Date(), lastCount: 12 };
       expect(sourceStatus(linkedin, null, (k) => (k === 'googlejobs' ? verified : null))).toMatchObject({ status: 'searchable', note: expect.stringContaining('via LinkedIn') });
     } finally {
       env.SERPAPI_API_KEY = saved;

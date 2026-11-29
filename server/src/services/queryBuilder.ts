@@ -61,6 +61,18 @@ export function coreOfRole(role: string): string {
   return role.replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** Words that say "internship" or seniority, which providers search for separately. */
+const LEVEL_WORDS = /\b(intern(ship)?s?|trainee|junior|jr|graduate|entry level|role|position)\b/gi;
+
+/**
+ * The phrase sent to search APIs and search links: the role without
+ * "intern"/"junior", but with "developer"/"engineer" kept, so
+ * "Software Engineer Intern" searches for "Software Engineer", not "Software".
+ */
+export function searchPhraseOfRole(role: string): string {
+  return role.replace(LEVEL_WORDS, ' ').replace(/[()[\],]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export interface QueryInput {
   roles: string[];
   skills: string[];
@@ -82,10 +94,9 @@ export function buildSearchQuery(input: QueryInput): SearchQuery {
 
   for (const role of roles) {
     const core = coreOfRole(role);
-    if (core) {
-      titleTerms.push(core.toLowerCase());
-      queries.push(core);
-    }
+    if (core) titleTerms.push(core.toLowerCase());
+    const phrase = searchPhraseOfRole(role) || core;
+    if (phrase) queries.push(phrase);
     for (const fam of ROLE_FAMILIES) {
       if (fam.match.test(role)) {
         titleTerms.push(...fam.core);

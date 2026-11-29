@@ -107,7 +107,8 @@ export function namesPastSeason(title: string, now = new Date()): boolean {
 
 /** The search phrase: the user's main role, always as an internship. */
 export function boardTerm(q: SearchQuery): string {
-  const role = (q.variants[0] ?? q.queries[0] ?? 'software engineer').replace(/\b(intern(ship)?s?)\b/gi, '').replace(/\s+/g, ' ').trim();
+  // queries[0] is the user's own first role as a search phrase ("Full Stack Developer").
+  const role = (q.queries[0] ?? 'software engineer').replace(/\b(intern(ship)?s?)\b/gi, '').replace(/\s+/g, ' ').trim();
   return `${role || 'software engineer'} intern`;
 }
 
@@ -214,6 +215,7 @@ function makeBoard(def: BoardDef): SourceAdapter {
     name: def.name,
     homepage: def.homepage,
     mode: 'api',
+    method: 'Public search discovery (SerpApi)',
     description: def.description,
     accessNotes:
       `No public API or feed, and we never fetch the site itself. With SERPAPI_API_KEY set, we ask SerpApi which ${def.name} postings Google has indexed ` +
