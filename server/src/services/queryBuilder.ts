@@ -125,5 +125,6 @@ export function buildSearchQuery(input: QueryInput): SearchQuery {
     remote: input.workModes.some((m) => m === 'remote' || m === 'wfh' || m === 'flexible') || input.remoteWorldwide,
     internshipFocus,
     postedWithinDays: input.datePostedWithinDays,
+    rolesFromUser: input.roles.length > 0,
   };
 }

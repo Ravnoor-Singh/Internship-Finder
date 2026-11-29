@@ -2,7 +2,7 @@ import { env } from '../../config/env.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferDuration, inferEmploymentType, inferExperienceLevel, inferWorkMode, looksLikeInternship, parseDate } from '../../utils/jobParse.js';
 import { decodeEntities } from '../../utils/text.js';
-import { planSearches, reportCoverage, rolePhrases } from './searchPlan.js';
+import { planSearches, reportCoverage, runPlan, searchPhrases, settle } from './searchPlan.js';
 import { withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 const COUNTRY_CODES: Record<string, { cc: string; currency: string }> = {
@@ -49,7 +49,8 @@ export const adzuna: SourceAdapter = {
   mode: 'api',
   method: 'Aggregator API',
   description: 'Job search API covering India, UK, Germany, Netherlands, France, Singapore, Switzerland, US, Canada and more.',
-  accessNotes: 'Official API. Requires ADZUNA_APP_ID and ADZUNA_APP_KEY (free developer keys from developer.adzuna.com). Adzuna-estimated salaries are ignored; only advertised pay is used.',
+  accessNotes:
+    'Official API. Requires ADZUNA_APP_ID and ADZUNA_APP_KEY (free developer keys from developer.adzuna.com). Adzuna-estimated salaries are ignored; only advertised pay is used.',
   requiresCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'],
   missingCredentials: () => [...(env.ADZUNA_APP_ID ? [] : ['ADZUNA_APP_ID']), ...(env.ADZUNA_APP_KEY ? [] : ['ADZUNA_APP_KEY'])],
   regions: Object.keys(COUNTRY_CODES),
@@ -60,54 +61,71 @@ export const adzuna: SourceAdapter = {
     const selected = [...new Set(q.countries)];
     const unsupported = selected.filter((c) => !COUNTRY_CODES[c]);
     const supported = selected.filter((c) => COUNTRY_CODES[c]);
-    const plan = planSearches(rolePhrases(q), supported.length ? supported : selected.length ? [] : ['India'], env.SEARCH_QUERY_BUDGET);
-    reportCoverage(ctx, plan, { unsupported });
-    const out: RawJob[] = [];
-    for (const { phrase: query, location } of plan.items) {
-      const country = location!;
-      const { cc, currency } = COUNTRY_CODES[country];
-      {
-        const url =
-          `https://api.adzuna.com/v1/api/jobs/${cc}/search/1?app_id=${encodeURIComponent(env.ADZUNA_APP_ID)}` +
-          `&app_key=${encodeURIComponent(env.ADZUNA_APP_KEY)}&results_per_page=50&what=${encodeURIComponent(query)}` +
-          (q.postedWithinDays ? `&max_days_old=${q.postedWithinDays}` : '') +
-          '&content-type=application/json';
-        const data = await http.getJson<{ results?: AdzunaJob[] }>(url, { cacheTtlSec: 3 * 3600 });
-        for (const j of data.results ?? []) {
-          const postedAt = parseDate(j.created);
-          if (!withinDays(postedAt, q.postedWithinDays)) continue;
-          const loc = j.location?.display_name ?? '';
-          const geo = parseLocation(`${loc}, ${country}`);
-          const title = decodeEntities(j.title);
-          const description = decodeEntities(j.description ?? '');
-          const predicted = String(j.salary_is_predicted ?? '0') === '1';
-          const hasPay = !predicted && ((j.salary_min ?? 0) > 0 || (j.salary_max ?? 0) > 0);
-          const isIntern = looksLikeInternship(title);
-          out.push({
-            externalId: `${cc}:${j.id}`,
-            title,
-            company: j.company?.display_name ?? 'Unknown company',
-            description,
-            location: loc,
-            countries: geo.countries.length ? geo.countries : [country],
-            workMode: inferWorkMode(title, description),
-            remoteScope: 'unknown',
-            remoteRegions: [],
-            employmentType: isIntern ? 'internship' : inferEmploymentType(`${j.contract_time ?? ''} ${j.contract_type ?? ''}`, title),
-            isInternship: isIntern,
-            experienceLevel: inferExperienceLevel(title, description),
-            duration: inferDuration(description),
-            stipend: hasPay
-              ? { min: j.salary_min || j.salary_max, max: j.salary_max || j.salary_min, currency, period: 'year', disclosed: true, unpaid: false }
-              : { period: 'unknown', disclosed: false, unpaid: false },
-            tags: [],
-            postedAt,
-            applyUrl: j.redirect_url,
-            sourceUrl: j.redirect_url,
+    const plan = planSearches(searchPhrases(q), supported.length ? supported : selected.length ? [] : ['India'], env.SEARCH_QUERY_BUDGET);
+    // Each query runs on its own: one failing keeps the others' listings.
+    const run = await runPlan(
+      'adzuna',
+      plan.items,
+      (p) => `${p.phrase} · ${p.location}`,
+      async ({ phrase: query, location }) => {
+        const out: RawJob[] = [];
+        const country = location!;
+        const { cc, currency } = COUNTRY_CODES[country];
+        {
+          const url =
+            `https://api.adzuna.com/v1/api/jobs/${cc}/search/1?app_id=${encodeURIComponent(env.ADZUNA_APP_ID)}` +
+            `&app_key=${encodeURIComponent(env.ADZUNA_APP_KEY)}&results_per_page=50&what=${encodeURIComponent(query)}` +
+            (q.postedWithinDays ? `&max_days_old=${q.postedWithinDays}` : '') +
+            '&content-type=application/json';
+          const data = await http.getJson<{ results?: AdzunaJob[] }>(url, {
+            cacheTtlSec: 3 * 3600,
           });
+          for (const j of data.results ?? []) {
+            const postedAt = parseDate(j.created);
+            if (!withinDays(postedAt, q.postedWithinDays)) continue;
+            const loc = j.location?.display_name ?? '';
+            const geo = parseLocation(`${loc}, ${country}`);
+            const title = decodeEntities(j.title);
+            const description = decodeEntities(j.description ?? '');
+            const predicted = String(j.salary_is_predicted ?? '0') === '1';
+            const hasPay = !predicted && ((j.salary_min ?? 0) > 0 || (j.salary_max ?? 0) > 0);
+            const isIntern = looksLikeInternship(title);
+            out.push({
+              externalId: `${cc}:${j.id}`,
+              title,
+              company: j.company?.display_name ?? 'Unknown company',
+              description,
+              location: loc,
+              countries: geo.countries.length ? geo.countries : [country],
+              workMode: inferWorkMode(title, description),
+              remoteScope: 'unknown',
+              remoteRegions: [],
+              employmentType: isIntern ? 'internship' : inferEmploymentType(`${j.contract_time ?? ''} ${j.contract_type ?? ''}`, title),
+              isInternship: isIntern,
+              experienceLevel: inferExperienceLevel(title, description),
+              duration: inferDuration(description),
+              stipend: hasPay
+                ? {
+                    min: j.salary_min || j.salary_max,
+                    max: j.salary_max || j.salary_min,
+                    currency,
+                    period: 'year',
+                    disclosed: true,
+                    unpaid: false,
+                  }
+                : { period: 'unknown', disclosed: false, unpaid: false },
+              tags: [],
+              postedAt,
+              applyUrl: j.redirect_url,
+              sourceUrl: j.redirect_url,
+            });
+          }
         }
-      }
-    }
-    return out;
+        return out;
+      },
+      2,
+    );
+    reportCoverage(ctx, plan, { unsupported, failed: run.failed });
+    return settle(run, plan.items.length);
   },
 };

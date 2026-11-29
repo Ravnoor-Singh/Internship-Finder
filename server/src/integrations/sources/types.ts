@@ -42,6 +42,8 @@ export interface SearchQuery {
   remote: boolean;
   internshipFocus: boolean;
   postedWithinDays: number;
+  /** False when the user chose no roles and `roles` holds the default role. */
+  rolesFromUser?: boolean;
 }
 
 /** What a provider searched for one user search, and what it left out (budget or unsupported). */
@@ -49,6 +51,8 @@ export interface SearchCoverage {
   searched: string[];
   skipped: string[];
   unsupported: string[];
+  /** Searches that ran but failed at the provider (their listings are missing; the others are kept). */
+  failed?: { query: string; reason: string }[];
 }
 
 export interface SourceContext {

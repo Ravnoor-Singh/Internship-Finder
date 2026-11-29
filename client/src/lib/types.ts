@@ -168,6 +168,8 @@ export interface SearchCoverage {
   searched: string[];
   skipped: string[];
   unsupported: string[];
+  /** Searches that failed at the provider; the listings of the others were kept. */
+  failed?: { query: string; reason: string }[];
 }
 
 export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';

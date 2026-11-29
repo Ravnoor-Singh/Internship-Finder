@@ -1,4 +1,5 @@
-import { Job, type JobDoc } from '../models/index.js';
+import { Types } from 'mongoose';
+import { Job, JobIdentity, type JobDoc } from '../models/index.js';
 import type { RawJob } from '../integrations/sources/types.js';
 import { canonicalizeUrl, escapeRegex, isHttpUrl, jaccard, normalizeForKey, summarize } from '../utils/text.js';
 import { extractSkills } from './skills.js';
@@ -83,19 +84,46 @@ export async function findDuplicate(n: Normalised): Promise<JobDoc | null> {
   const byUrl = await Job.findOne({ canonicalUrl: n.canonicalUrl });
   if (byUrl) return byUrl;
   const candidates = await Job.find({ fingerprint: n.fingerprint }).limit(10);
-  for (const c of candidates) {
-    const sim = c.description && n.description ? jaccard(c.description, n.description) : 1;
-    // Two different links on the same site are two postings (e.g. /jobs/1 and /jobs/3), unless the text matches.
-    if (c.canonicalUrl && hostOf(c.canonicalUrl) === hostOf(n.canonicalUrl)) {
-      if (sim >= 0.45) return c;
-      continue;
-    }
-    // Same company + title found through different sites: the same posting, unless descriptions clearly
-    // differ (e.g. two different internships with identical generic titles in different cities).
-    const sameLocation = !c.location || !n.location || normalizeForKey(c.location) === normalizeForKey(n.location);
-    if (sameLocation || sim >= 0.45) return c;
-  }
+  for (const c of candidates) if (sameCompanyTitleIsSamePosting(c, n)) return c;
   return null;
+}
+
+/** Descriptions long enough for their overlap to mean something (generic one-liners prove nothing). */
+const MIN_COMPARABLE_TEXT = 200;
+const KNOWN_MODES = new Set(['remote', 'hybrid', 'onsite']);
+
+/** Two locations: both known and the same, both known and different, or at least one unknown. */
+export function compareLocations(a: string | undefined | null, b: string | undefined | null): 'same' | 'different' | 'unknown' {
+  const x = normalizeForKey(a ?? '');
+  const y = normalizeForKey(b ?? '');
+  if (!x || !y) return 'unknown';
+  return x === y ? 'same' : 'different';
+}
+
+/**
+ * Same company and title is not enough to call two listings the same posting.
+ * The decision, with the reasons in order:
+ *  - two different links on the same site are two postings, unless the texts match closely
+ *  - different known work modes (remote vs on-site) or durations: different postings
+ *  - different known locations: different postings
+ *  - same known location: the same posting, unless both long descriptions clearly differ
+ *  - location unknown on either side: only when both long descriptions match closely
+ *    (a missing location never counts as a match)
+ */
+export function sameCompanyTitleIsSamePosting(
+  c: { canonicalUrl?: string | null; description?: string | null; location?: string | null; workMode?: string | null; duration?: string | null },
+  n: { canonicalUrl: string; description: string; location: string; workMode: string; duration: string },
+): boolean {
+  const comparable = (c.description?.length ?? 0) >= MIN_COMPARABLE_TEXT && n.description.length >= MIN_COMPARABLE_TEXT;
+  const sim = comparable ? jaccard(c.description!, n.description) : 0;
+  const closeText = comparable && sim >= 0.6;
+  if (c.canonicalUrl && hostOf(c.canonicalUrl) === hostOf(n.canonicalUrl)) return closeText;
+  if (c.workMode && KNOWN_MODES.has(c.workMode) && KNOWN_MODES.has(n.workMode) && c.workMode !== n.workMode) return false;
+  if (c.duration && n.duration && normalizeForKey(c.duration) !== normalizeForKey(n.duration)) return false;
+  const loc = compareLocations(c.location, n.location);
+  if (loc === 'different') return false;
+  if (loc === 'same') return !(comparable && sim < 0.2);
+  return closeText;
 }
 
 export interface UpsertResult {
@@ -136,20 +164,146 @@ export async function upsertJob(raw: RawJob, sourceKey: string, sourceName: stri
   return oneAtATime([`url:${n.canonicalUrl}`, `fp:${n.fingerprint}`, `id:${sourceKey}|${raw.externalId}`], () => upsertNormalised(n, sourceKey));
 }
 
+/**
+ * The same as upsertJob without this instance's queue: what a *different*
+ * serverless instance does. Only the database (JobIdentity) coordinates these.
+ * Exported for tests that simulate several instances in one process.
+ */
+export async function upsertJobAsSeparateInstance(raw: RawJob, sourceKey: string, sourceName: string): Promise<UpsertResult | null> {
+  if (!raw.title?.trim() || !raw.company?.trim() || listingUrlProblem(raw.applyUrl)) return null;
+  return upsertNormalised(normaliseRaw(raw, sourceKey, sourceName), sourceKey);
+}
+
+/** The posting's reliable identity keys (see JobIdentity). */
+export function identityKeys(n: { sourceRef: { source: string; externalId?: string }; canonicalUrl?: string }): string[] {
+  const keys: string[] = [];
+  if (n.sourceRef.externalId) keys.push(`src:${n.sourceRef.source}|${n.sourceRef.externalId}`.slice(0, 900));
+  if (n.canonicalUrl) keys.push(`url:${n.canonicalUrl}`.slice(0, 900));
+  return keys;
+}
+
+/** A pending claim older than this was left by an instance that crashed before storing its job. */
+const STALE_CLAIM_MS = 60_000;
+const isDuplicateKey = (err: unknown) => (err as { code?: number })?.code === 11000;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The job these identity keys already belong to. Repairs what a crashed
+ * instance may have left: a claim whose job was stored but never marked bound
+ * is bound; a stale claim without a job is cleared; a bound key whose job is
+ * gone is cleared. `busy` means another instance is storing the job right now.
+ */
+async function jobForKeys(keys: string[]): Promise<{ job?: JobDoc; busy: boolean }> {
+  if (!keys.length) return { busy: false };
+  const claims = await JobIdentity.find({ key: { $in: keys } }).lean();
+  claims.sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
+  let busy = false;
+  for (const claim of claims) {
+    const job = await Job.findById(claim.job);
+    if (job) {
+      if (claim.state === 'pending') await JobIdentity.updateOne({ _id: claim._id, job: claim.job }, { $set: { state: 'bound' } });
+      return { job, busy: false };
+    }
+    const stale = claim.state === 'bound' || Date.now() - new Date(claim.claimedAt ?? 0).getTime() > STALE_CLAIM_MS;
+    if (stale) await JobIdentity.deleteOne({ _id: claim._id, job: claim.job, state: claim.state });
+    else busy = true;
+  }
+  return { busy };
+}
+
+/** Records that these keys belong to `jobId` (keys already owned by another job are left alone and logged). */
+async function bindKeys(keys: string[], jobId: Types.ObjectId) {
+  for (const key of keys) {
+    try {
+      await JobIdentity.updateOne({ key }, { $setOnInsert: { key, job: jobId, state: 'bound', claimedAt: new Date() } }, { upsert: true });
+    } catch (err) {
+      if (!isDuplicateKey(err)) throw err;
+    }
+  }
+}
+
+/**
+ * Inserts or merges one normalised listing. Strong identity first (the same
+ * provider id or the same link, enforced by JobIdentity's unique keys), then
+ * company+title evidence; a new job is only created after claiming its keys,
+ * so instances racing on the same posting end up with one job.
+ */
 async function upsertNormalised(n: ReturnType<typeof normaliseRaw>, sourceKey: string): Promise<UpsertResult> {
-  const existing = await findDuplicate(n);
-  const now = new Date();
-  if (!existing) {
+  const keys = identityKeys(n);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const known = await jobForKeys(keys);
+    if (known.job) return mergeInto(known.job, n);
+    if (known.busy) {
+      await pause(50 * (attempt + 1)); // another instance is storing this posting: use its job
+      continue;
+    }
+    // Jobs stored before identities existed, or the same posting found through another site.
+    const existing = await findDuplicate(n);
+    if (existing) {
+      await bindKeys(keys, existing._id);
+      return mergeInto(existing, n);
+    }
+    // New posting: claim every key first. The unique index lets only one instance win each key.
+    const jobId = new Types.ObjectId();
+    const claimed: string[] = [];
+    let lost = false;
+    for (const key of keys) {
+      try {
+        await JobIdentity.create({ key, job: jobId, state: 'pending', claimedAt: new Date() });
+        claimed.push(key);
+      } catch (err) {
+        if (!isDuplicateKey(err)) {
+          await JobIdentity.deleteMany({ key: { $in: claimed }, job: jobId });
+          throw err;
+        }
+        lost = true;
+        break;
+      }
+    }
+    if (lost) {
+      // Someone else claimed this posting first: give back what we claimed and use theirs.
+      await JobIdentity.deleteMany({ key: { $in: claimed }, job: jobId });
+      continue;
+    }
+    const now = new Date();
     const { sourceRef, ...fields } = n;
-    const job = await Job.create({
-      ...fields,
-      primarySource: sourceKey,
-      sources: [{ ...sourceRef, firstSeenAt: now, lastSeenAt: now }],
-      lastSeenAt: now,
-    });
+    let job: JobDoc;
+    try {
+      job = await Job.create({
+        _id: jobId,
+        ...fields,
+        primarySource: sourceKey,
+        sources: [{ ...sourceRef, firstSeenAt: now, lastSeenAt: now }],
+        lastSeenAt: now,
+      });
+    } catch (err) {
+      await JobIdentity.deleteMany({ job: jobId, state: 'pending' }); // nothing half-claimed stays behind
+      throw err;
+    }
+    await JobIdentity.updateMany({ job: jobId, state: 'pending' }, { $set: { state: 'bound' } });
     return { job, created: true };
   }
+  throw new Error('Could not store the listing: another instance kept it busy');
+}
 
+/** Adds the listing's source to a job and fills gaps; retried if another instance saved the job meanwhile. */
+async function mergeInto(found: JobDoc, n: ReturnType<typeof normaliseRaw>): Promise<UpsertResult> {
+  let existing: JobDoc | null = found;
+  for (let attempt = 0; existing && attempt < 3; attempt++) {
+    try {
+      applyListing(existing, n);
+      await existing.save();
+      return { job: existing, created: false };
+    } catch (err) {
+      if ((err as Error)?.name !== 'VersionError') throw err;
+      existing = await Job.findById(found._id);
+    }
+  }
+  throw new Error('Could not update the job: it kept changing');
+}
+
+function applyListing(existing: JobDoc, n: ReturnType<typeof normaliseRaw>) {
+  const now = new Date();
   const sameListing = existing.sources.find((s) => s.source === n.sourceRef.source && s.externalId === n.sourceRef.externalId);
   const ref = sameListing ?? existing.sources.find((s) => s.source === n.sourceRef.source);
   if (ref) ref.lastSeenAt = now;
@@ -182,8 +336,6 @@ async function upsertNormalised(n: ReturnType<typeof normaliseRaw>, sourceKey: s
     existing.experienceLevel = 'internship';
   }
   existing.lastSeenAt = now;
-  await existing.save();
-  return { job: existing, created: false };
 }
 
 export function companySearchRegex(s: string): RegExp {

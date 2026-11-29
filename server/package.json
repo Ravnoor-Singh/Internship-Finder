@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:live": "tsx scripts/live-sources.ts",
-    "audit:duplicates": "tsx scripts/audit-duplicate-jobs.ts"
+    "audit:duplicates": "tsx scripts/audit-duplicate-jobs.ts",
+    "backfill:identities": "tsx scripts/backfill-job-identities.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

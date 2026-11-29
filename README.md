@@ -171,9 +171,9 @@ HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator (Work at a Startup) a
 
 Only internships are kept. Each listing links to the original posting on the board, and duplicates are removed by URL and by title + company. Titles that name a season that is already over (such as "Summer 2026" in November 2026) are dropped, because Google keeps old postings indexed.
 
-**Caching and quota:** every SerpApi call (Google Jobs and the boards) goes through one service (`sources/serpapi.ts`). Answers are cached in memory and in MongoDB (`apicaches`) for `SERPAPI_CACHE_TTL_HOURS`, keyed by the request parameters without the API key; "no results" is cached too, failures never are. Identical requests running at the same time share one call: within an instance through a shared promise, across serverless instances through a short-lived lock document in MongoDB. Google Jobs and the five boards send identical Google Jobs requests, so they share one call per role × country.
+**Caching and quota:** every SerpApi call (Google Jobs and the boards) goes through one service (`sources/serpapi.ts`). Answers are cached in memory and in MongoDB (`apicaches`) for `SERPAPI_CACHE_TTL_HOURS`, keyed by the request parameters without the API key; "no results" is cached too, failures never are. Identical requests running at the same time share one call: within an instance through a shared promise, across serverless instances through a lease in MongoDB. A lease has a random owner token, is taken with one atomic upsert on a unique key, is renewed while its holder works, and can only be released or renewed by its owner. Another instance waits (with backoff) for the holder's answer and never pays for the same search again just because it waited; it takes over only a lease that expired or was released without an answer. If MongoDB cannot coordinate, requests still run, one uncoordinated SerpApi call at a time per instance. Google Jobs and the five boards send identical Google Jobs requests, so they share one call per role × country.
 
-**Roles and countries:** every selected role and country is considered. Each source has a request budget (`SEARCH_QUERY_BUDGET`); when there are more role × country combinations than that, the budget is spread so that every role and every country is searched at least once before any repeats, and the combinations left out are listed on the search page.
+**Roles, CV skills and countries:** every selected role and country is considered, plus up to three search phrases derived from the CV's technical skills (for example React → "React Developer", React + Node.js + MongoDB → "MERN Stack Developer"). Only these fixed phrases are sent to providers, never CV text or personal details. Selected roles come first: every role is searched before skills get about a third of the budget; without selected roles, the CV phrases lead. If one of a source's searches fails (rate limit, timeout...), the listings of its other searches are kept and the failed search is shown on the search page. Each source has a request budget (`SEARCH_QUERY_BUDGET`); when there are more role × country combinations than that, the budget is spread so that every role and every country is searched at least once before any repeats, and the combinations left out are listed on the search page.
 
 **Fallback:** without the key, or when SerpApi fails or the monthly quota is used up, the board's search links are added to the search instead, as before. The search never fails because of it.
 
@@ -201,6 +201,13 @@ These platforms offer no public API or feed, and their terms don't allow automat
 | Glassdoor | Search link per role. Listings come in through Google Jobs |
 | Handshake | Needs a university account |
 | AICTE Internship Portal | Needs a student login |
+
+### Duplicate listings
+
+The same posting found by several sources is stored once. A provider's listing id and the posting's canonical link are its identity: each is a unique key in the `jobidentities` collection, and a new job is only stored after claiming its keys, so two serverless instances saving the same posting at the same moment end up with one job. Without such evidence, two listings with the same company and title are merged only when their locations are known and the same (or, if a location is missing, when their full descriptions match closely); different locations, work modes or durations stay separate.
+
+- `npm run audit:duplicates` (in `server/`): read-only report of duplicate links and ids, likely duplicates, and possibly mis-merged jobs.
+- `npm run backfill:identities` (in `server/`): dry run by default; `-- --apply` records identity keys for jobs stored before this existed. It never changes or deletes jobs; keys shared by existing duplicates are reported and left alone. Deleting the `jobidentities` collection undoes it.
 
 ### Adding a source
 

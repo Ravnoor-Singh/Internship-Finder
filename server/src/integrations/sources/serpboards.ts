@@ -10,7 +10,7 @@ import {
 import { canonicalizeUrl, decodeEntities, normalizeForKey } from '../../utils/text.js';
 import { platformName } from './platforms.js';
 import { DEFAULT_LOCATION, googleJobsParams, type GoogleJobsResponse } from './googlejobs.js';
-import { planLocations, planSearches, reportCoverage, rolePhrases } from './searchPlan.js';
+import { allPhrases, planLocations, planSearches, reportCoverage, rolePhrases, runPlan, searchPhrases, settle } from './searchPlan.js';
 import { serpSearch } from './serpapi.js';
 import { withinDays, type ExternalLink, type RawJob, type SearchQuery, type SourceAdapter } from './types.js';
 
@@ -252,32 +252,33 @@ function makeBoard(def: BoardDef): SourceAdapter {
     externalLinks: def.links,
     async search(q, ctx) {
       const { http } = ctx;
-      const phrases = rolePhrases(q);
-      // Google Jobs: the same role x country plan and request parameters as the Google Jobs source,
+      const phrases = searchPhrases(q);
+      // Google Jobs: the same plan and request parameters as the Google Jobs source,
       // so all five boards (and that source) share one cached SerpApi call per combination.
       const jobsPlan = planSearches(phrases, planLocations(q, DEFAULT_LOCATION), env.SEARCH_QUERY_BUDGET);
-      // "site:" searches do not depend on the country, so they run once per role, within their own budget.
-      const sitePhrases = phrases.slice(0, env.SERPAPI_SITE_QUERY_BUDGET);
-      const siteSkipped = phrases.slice(env.SERPAPI_SITE_QUERY_BUDGET).map((p) => `site search: ${p}`);
-      reportCoverage(ctx, jobsPlan, { skipped: siteSkipped });
-      // Site searches run one domain at a time: Google ignores "(site:a OR site:b)" here.
-      const [jobsPages, webs] = await Promise.all([
-        Promise.all(jobsPlan.items.map((p) => serpSearch<GoogleJobsResponse>(googleJobsParams(q, p.phrase, p.location), http))),
-        Promise.all(
-          sitePhrases.flatMap((phrase) =>
-            (def.siteDomains ?? def.domains).map((d) =>
-              serpSearch<{ organic_results?: SerpOrganicResult[]; error?: string }>({ engine: 'google', q: `site:${d} ${boardTerm(phrase)}`, num: 20, hl: 'en' }, http),
-            ),
-          ),
-        ),
+      // "site:" searches do not depend on the country: one per phrase (roles first), within their own budget.
+      const ordered = allPhrases(phrases);
+      const sitePhrases = ordered.slice(0, env.SERPAPI_SITE_QUERY_BUDGET);
+      const siteSkipped = ordered.slice(env.SERPAPI_SITE_QUERY_BUDGET).map((p) => `site search: ${p}`);
+      const siteQueries = sitePhrases.flatMap((phrase) => (def.siteDomains ?? def.domains).map((d) => `site:${d} ${boardTerm(phrase)}`));
+      // Every query runs on its own: a failing one keeps the listings of the others.
+      const [jobsRun, siteRun] = await Promise.all([
+        runPlan(def.key, jobsPlan.items, (p) => (p.location ? `Google Jobs: ${p.phrase} · ${p.location}` : `Google Jobs: ${p.phrase}`), async (p) => {
+          const page = await serpSearch<GoogleJobsResponse>(googleJobsParams(q, p.phrase, p.location), http);
+          return (page.jobs_results ?? []).map((j) => fromGoogleJobs(def, j as SerpJobsResult));
+        }, 3),
+        // Site searches run one domain at a time: Google ignores "(site:a OR site:b)" here.
+        runPlan(def.key, siteQueries, (query) => query, async (query) => {
+          const page = await serpSearch<{ organic_results?: SerpOrganicResult[]; error?: string }>({ engine: 'google', q: query, num: 20, hl: 'en' }, http);
+          return (page.organic_results ?? []).map((r) => fromOrganic(def, r));
+        }, 2),
       ]);
+      reportCoverage(ctx, jobsPlan, { skipped: siteSkipped, failed: [...jobsRun.failed, ...siteRun.failed] });
+      const total = jobsPlan.items.length + siteQueries.length;
+      const candidates = settle({ results: [...jobsRun.results, ...siteRun.results], failed: [...jobsRun.failed, ...siteRun.failed], firstError: jobsRun.firstError ?? siteRun.firstError }, total);
       const out: RawJob[] = [];
       const seenUrl = new Set<string>();
       const seenRole = new Set<string>();
-      const candidates = [
-        ...jobsPages.flatMap((page) => (page.jobs_results ?? []).map((j) => fromGoogleJobs(def, j as SerpJobsResult))),
-        ...webs.flatMap((w) => (w.organic_results ?? []).map((r) => fromOrganic(def, r))),
-      ];
       for (const job of candidates) {
         if (!job || !withinDays(job.postedAt, q.postedWithinDays) || namesPastSeason(job.title)) continue;
         const url = canonicalizeUrl(job.applyUrl);

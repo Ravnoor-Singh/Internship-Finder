@@ -14,6 +14,10 @@ const apiCacheSchema = new Schema(
     /** Human-readable description of the request, for debugging (no secrets). */
     label: String,
     body: { type: String, required: true },
+    /** Lock documents only: the random token of the request that holds the lock. */
+    owner: String,
+    /** Lock documents only: when the current owner took the lock. */
+    lockedAt: Date,
     expiresAt: { type: Date, required: true, index: { expires: 0 } },
   },
   { timestamps: true },

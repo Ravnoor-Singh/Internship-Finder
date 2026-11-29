@@ -10,7 +10,7 @@ import {
   parseStipend,
 } from '../../utils/jobParse.js';
 import { platformName } from './platforms.js';
-import { planLocations, planSearches, reportCoverage, rolePhrases } from './searchPlan.js';
+import { planLocations, planSearches, reportCoverage, runPlan, searchPhrases, settle } from './searchPlan.js';
 import { serpSearch } from './serpapi.js';
 import { withinDays, type RawJob, type SearchQuery, type SourceAdapter } from './types.js';
 
@@ -87,51 +87,57 @@ export const googlejobs: SourceAdapter = {
   regions: ['Worldwide'],
   isConfigured: () => Boolean(env.SERPAPI_API_KEY),
   async search(q, ctx) {
-    // Every selected role x country, within the request budget (what is left out is reported).
-    const plan = planSearches(rolePhrases(q), planLocations(q, DEFAULT_LOCATION), env.SEARCH_QUERY_BUDGET);
-    reportCoverage(ctx, plan);
-    const out: RawJob[] = [];
+    // Every selected role (and CV skill) x country, within the request budget (what is left out is reported).
+    const plan = planSearches(searchPhrases(q), planLocations(q, DEFAULT_LOCATION), env.SEARCH_QUERY_BUDGET);
+    // Each query runs on its own: one failing (rate limit, timeout...) keeps the others' listings.
+    const run = await runPlan(
+      'googlejobs',
+      plan.items,
+      (p) => (p.location ? `${p.phrase} · ${p.location}` : p.phrase),
+      async ({ phrase, location }) => {
+        const data = await serpSearch<GoogleJobsResponse>(googleJobsParams(q, phrase, location), ctx.http);
+        return (data.jobs_results ?? []).map((j) => toRawJob(q, j, location)).filter((j): j is RawJob => Boolean(j));
+      },
+    );
+    reportCoverage(ctx, plan, { failed: run.failed });
     const seen = new Set<string>();
-    for (const { phrase, location } of plan.items) {
-      const data = await serpSearch<GoogleJobsResponse>(googleJobsParams(q, phrase, location), ctx.http);
-      for (const j of data.jobs_results ?? []) {
-        if (seen.has(j.job_id)) continue;
-        seen.add(j.job_id);
-        const via = platformName(j.via);
-        // Only a real posting link counts. Google's own share link is a search page, not a listing.
-        const applyUrl = bestApplyLink(j.apply_options, j.company_name, via);
-        if (!applyUrl) continue;
-        const ext = j.detected_extensions ?? {};
-        const postedAt = parseRelativeDate(ext.posted_at);
-        if (!withinDays(postedAt, q.postedWithinDays)) continue;
-        const geo = parseLocation(j.location);
-        const description = j.description ?? '';
-        const mode = ext.work_from_home ? 'remote' : inferWorkMode(j.location, description.slice(0, 1500));
-        const isIntern = looksLikeInternship(j.title, ext.schedule_type);
-        out.push({
-          externalId: j.job_id,
-          title: j.title,
-          company: j.company_name,
-          companyLogo: j.thumbnail,
-          description,
-          location: j.location ?? '',
-          countries: geo.countries.length ? geo.countries : location ? [location] : [],
-          workMode: mode,
-          remoteScope: mode === 'remote' ? (geo.worldwide ? 'worldwide' : 'restricted') : 'unknown',
-          remoteRegions: geo.regions,
-          employmentType: isIntern ? 'internship' : inferEmploymentType(ext.schedule_type, j.title),
-          isInternship: isIntern,
-          experienceLevel: inferExperienceLevel(j.title, description.slice(0, 2000)),
-          duration: inferDuration(description),
-          stipend: parseStipend(ext.salary),
-          tags: [],
-          postedAt,
-          applyUrl,
-          sourceUrl: j.share_link ?? applyUrl,
-          via,
-        });
-      }
-    }
-    return out;
+    return settle(run, plan.items.length).filter((j) => (seen.has(j.externalId) ? false : (seen.add(j.externalId), true)));
   },
 };
+
+/** One Google Jobs result as a listing, or null when it has no real posting link or is too old. */
+function toRawJob(q: SearchQuery, j: SerpJob, location: string | undefined): RawJob | null {
+  const via = platformName(j.via);
+  // Only a real posting link counts. Google's own share link is a search page, not a listing.
+  const applyUrl = bestApplyLink(j.apply_options, j.company_name, via);
+  if (!applyUrl) return null;
+  const ext = j.detected_extensions ?? {};
+  const postedAt = parseRelativeDate(ext.posted_at);
+  if (!withinDays(postedAt, q.postedWithinDays)) return null;
+  const geo = parseLocation(j.location);
+  const description = j.description ?? '';
+  const mode = ext.work_from_home ? 'remote' : inferWorkMode(j.location, description.slice(0, 1500));
+  const isIntern = looksLikeInternship(j.title, ext.schedule_type);
+  return {
+    externalId: j.job_id,
+    title: j.title,
+    company: j.company_name,
+    companyLogo: j.thumbnail,
+    description,
+    location: j.location ?? '',
+    countries: geo.countries.length ? geo.countries : location ? [location] : [],
+    workMode: mode,
+    remoteScope: mode === 'remote' ? (geo.worldwide ? 'worldwide' : 'restricted') : 'unknown',
+    remoteRegions: geo.regions,
+    employmentType: isIntern ? 'internship' : inferEmploymentType(ext.schedule_type, j.title),
+    isInternship: isIntern,
+    experienceLevel: inferExperienceLevel(j.title, description.slice(0, 2000)),
+    duration: inferDuration(description),
+    stipend: parseStipend(ext.salary),
+    tags: [],
+    postedAt,
+    applyUrl,
+    sourceUrl: j.share_link ?? applyUrl,
+    via,
+  };
+}

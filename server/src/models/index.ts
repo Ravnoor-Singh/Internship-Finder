@@ -11,3 +11,4 @@ export * from './PDFReport.js';
 export * from './Notification.js';
 export * from './StoredFile.js';
 export * from './ApiCache.js';
+export * from './JobIdentity.js';
