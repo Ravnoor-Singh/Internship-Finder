@@ -112,6 +112,17 @@ export function boardTerm(q: SearchQuery): string {
   return `${role || 'software engineer'} intern`;
 }
 
+/** True when a piece of text opens more brackets than it closes, or the other way round. */
+function unbalanced(s: string): boolean {
+  let depth = 0;
+  for (const ch of s) {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    if (depth < 0) return true;
+  }
+  return depth !== 0;
+}
+
 /**
  * Google result titles look like "Software Engineer Intern at Acme | Y Combinator",
  * "Acme hiring Software Engineering Intern in Paris" or "Frontend Intern - Acme - Wellfound".
@@ -129,12 +140,18 @@ export function parseResultTitle(raw: string, boardName: string, domains: string
   const tidy = (c?: string) => {
     // "RetailReady(W24)" -> "RetailReady"; a cut-off name ("..." in Google's title) is no name at all.
     const v = c?.replace(/\s*\((?:[SWFX]\d{2}|YC [SWFX]\d{2})\)\s*$/i, '').trim();
-    return v && !/^(\.{3}|…)$/.test(v) && !/(\.{3}|…)$/.test(v) ? v : undefined;
+    if (!v || /^(\.{3}|…)$/.test(v) || /(\.{3}|…)$/.test(v)) return undefined;
+    // Labels that are part of the title, not a company: "Class of 2026", "Internship in London", "Summer 2027".
+    if (/^(class|batch) of\b|^(intern(ship)?s?|summer|winter|spring|fall|autumn)\b|^(remote|hybrid|on-?site)$/i.test(v)) return undefined;
+    // An unclosed bracket means the split happened inside the title ("Intern (AI Focus @ Class of 2026").
+    return unbalanced(v) ? undefined : v;
   };
   let m = t.match(/^(.+?)\s+hiring\s+(.+?)(?:\s+in\s+(.+))?$/i);
   if (m) return { company: tidy(m[1]), title: m[2].trim(), location: m[3]?.trim() };
   m = t.match(/^(.+?)\s+(?:at|@)\s+(.+?)(?:\s*[•·|]\s*(.+))?$/i);
-  if (m) return { title: m[1].trim(), company: tidy(m[2]), location: m[3]?.trim() };
+  // "at"/"@" inside an open bracket belongs to the title, so it does not split it.
+  if (m && !unbalanced(m[1])) return { title: m[1].trim(), company: tidy(m[2]), location: m[3]?.trim() };
+  if (m) return { title: t };
   // "Software Engineer Intern – AI & Full Stack | Exaful": the company is after the last "|".
   m = t.match(/^(.+)\s\|\s([^|]+)$/);
   if (m) return { title: m[1].trim(), company: tidy(m[2]) };
@@ -183,7 +200,11 @@ function fromOrganic(def: BoardDef, r: SerpOrganicResult): RawJob | null {
   // non-intern posting ("Full Stack Engineer ... mentor our interns").
   if (!looksLikeInternship(parsed.title)) return null;
   const slug = def.companyFromPath ? pathOf(r.link).match(def.companyFromPath)?.[1] : undefined;
-  const company = parsed.company || (slug ? titleCase(slug) : '');
+  // Where the posting URL names the company (/companies/runna/jobs/...), that is more reliable than
+  // a title split; the title's spelling is kept when both agree ("PhrasIQ" rather than "Phrasiq").
+  const fromUrl = slug ? titleCase(slug) : '';
+  const agrees = parsed.company && fromUrl && normalizeForKey(parsed.company).replace(/\s/g, '') === normalizeForKey(fromUrl).replace(/\s/g, '');
+  const company = fromUrl ? (agrees ? parsed.company! : fromUrl) : parsed.company || '';
   // Without a company we cannot show or deduplicate the listing reliably.
   if (!company || platformName(company) === platformName(def.name)) return null;
   const location = parsed.location ?? '';
