@@ -7,6 +7,31 @@ import type { SourceInfo, SourceStatus, SourceTestResult } from '../lib/types';
 import { timeAgo } from '../lib/format';
 import { Button, Card, PageHeader, Skeleton } from '../components/ui';
 import { SOURCE_STATUS, SourceStatusBadge } from '../components/SourceStatus';
+import { summarizeSourceChecks } from '../lib/sourceChecks';
+
+/** Last good check, last time listings were found, and a failed later attempt: three different dates. */
+function CheckTimes({ s }: { s: SourceInfo }) {
+  const c = summarizeSourceChecks(s);
+  const via = s.lastTrigger === 'test' ? ' (test)' : '';
+  if (c.kind === 'not_queried') return <span className="text-zinc-400">Not queried</span>;
+  if (c.kind === 'never_checked') return <span className="text-zinc-400">Never checked</span>;
+  if (c.kind === 'never_succeeded') {
+    return (
+      <>
+        <span className="text-zinc-400">No successful check</span>
+        <p className="text-xs text-red-600">last attempt failed {timeAgo(c.lastAttemptAt)}</p>
+      </>
+    );
+  }
+  return (
+    <>
+      {timeAgo(c.lastCheckedAt)}
+      {!c.lastAttemptFailedAt && <span className="text-xs text-zinc-400">{via}</span>}
+      <p className="text-xs text-zinc-400">{c.lastResultsAt ? `listings found ${timeAgo(c.lastResultsAt)}` : 'no listings found yet'}</p>
+      {c.lastAttemptFailedAt && <p className="text-xs text-red-600">last attempt failed {timeAgo(c.lastAttemptFailedAt)}</p>}
+    </>
+  );
+}
 
 const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'error', 'unavailable', 'needs_key', 'external', 'login_required'];
 
@@ -80,7 +105,7 @@ export default function Sources() {
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Source</th>
                   <th className="px-4 py-2.5 font-medium">Integration status</th>
-                  <th className="px-4 py-2.5 font-medium">Last successful search</th>
+                  <th className="px-4 py-2.5 font-medium">Last check</th>
                   <th className="px-4 py-2.5 font-medium">Results</th>
                   <th className="px-4 py-2.5 font-medium sr-only">Actions</th>
                 </tr>
@@ -110,10 +135,7 @@ export default function Sources() {
                         </p>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-zinc-700">
-                        {s.mode === 'external' ? <span className="text-zinc-400">Not queried</span> : s.lastResultsAt ? timeAgo(s.lastResultsAt) : <span className="text-zinc-400">Never</span>}
-                        {s.lastRunAt && s.mode !== 'external' && (
-                          <p className="text-xs text-zinc-400">checked {timeAgo(s.lastRunAt)}{s.lastTrigger === 'test' ? ' (test)' : ''}</p>
-                        )}
+                        <CheckTimes s={s} />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
                         {s.mode === 'external' ? <span className="text-zinc-400">{s.coveredBy.length ? 'Via aggregator' : 'Links only'}</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}

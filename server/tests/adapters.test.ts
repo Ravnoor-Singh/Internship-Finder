@@ -256,9 +256,14 @@ describe('source adapters (mocked responses)', () => {
       expect(jobs[1]).toMatchObject({ location: 'San Francisco', applyUrl: 'https://wellfound.com/jobs/4329761-software-engineer-internship', description: expect.stringContaining('React') });
       expect(jobs[1].postedAt).toBeInstanceOf(Date);
       expect(jobs[2].workMode).toBe('remote');
-      // Both roles are searched: one Google Jobs call and one site search per role, all "intern" queries.
-      expect(http.calls).toHaveLength(4);
-      expect(new Set(http.calls).size).toBe(4);
+      // Both roles plus 3 CV-skill phrases (MERN, React, Node.js) on Google Jobs, and one site search per role:
+      // 5 + 2 calls, all "intern" queries.
+      expect(http.calls).toHaveLength(7);
+      expect(new Set(http.calls).size).toBe(7);
+      const text = http.calls.map((u) => decodeURIComponent(u.replace(/\+/g, ' ')));
+      for (const p of ['MERN Stack Developer', 'React Developer', 'Node.js Developer']) expect(text.some((u) => u.includes('engine=google_jobs') && u.includes(p))).toBe(true);
+      // Site searches (budget 2) go to the roles first.
+      expect(text.filter((u) => u.includes('engine=google&')).every((u) => /Full Stack Developer|Software Engineer/.test(u))).toBe(true);
       expect(http.calls.every((u) => /intern/i.test(decodeURIComponent(u)))).toBe(true);
       expect(http.calls.some((u) => decodeURIComponent(u.replace(/\+/g, ' ')).includes('Full Stack Developer'))).toBe(true);
       expect(http.calls.some((u) => decodeURIComponent(u.replace(/\+/g, ' ')).includes('Software Engineer'))).toBe(true);
@@ -303,10 +308,10 @@ describe('source adapters (mocked responses)', () => {
       const http = fakeHttp(routes());
       // Run all five at once, as a search does: the identical request is shared, not repeated.
       await Promise.all(boardSources.map((b) => b.search!(q, { http })));
-      // One call per role x country (2 roles, 1 country), not one per board.
+      // One call per phrase x country (2 roles + 3 CV-skill phrases, 1 country), not one per board.
       const jobsCalls = http.calls.filter((u) => u.includes('engine=google_jobs'));
-      expect(jobsCalls).toHaveLength(2);
-      expect(new Set(jobsCalls).size).toBe(2);
+      expect(jobsCalls).toHaveLength(5);
+      expect(new Set(jobsCalls).size).toBe(5);
     });
 
     it('reports a used-up quota as a rate limit', async () => {

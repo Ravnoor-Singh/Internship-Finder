@@ -99,6 +99,11 @@ export default function SearchProgress() {
                       {x.coverage.skipped.length > 0 && <span className="text-amber-700"> · {x.coverage.skipped.length} left out (search budget): {x.coverage.skipped.slice(0, 4).join(', ')}{x.coverage.skipped.length > 4 ? '…' : ''}</span>}
                     </p>
                   )}
+                  {x.coverage && (x.coverage.failed?.length ?? 0) > 0 && (
+                    <p className="text-xs text-amber-700">
+                      {x.coverage.failed!.length} search{x.coverage.failed!.length === 1 ? '' : 'es'} failed and {x.coverage.failed!.length === 1 ? 'was' : 'were'} left out ({x.coverage.failed![0].reason}); the other results are kept.
+                    </p>
+                  )}
                   {x.coverage && x.coverage.unsupported.length > 0 && (
                     <p className="text-xs text-amber-700">Not available here: {x.coverage.unsupported.join(', ')}</p>
                   )}
