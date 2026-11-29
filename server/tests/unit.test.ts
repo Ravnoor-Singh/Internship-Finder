@@ -340,3 +340,12 @@ describe('source status', () => {
     expect(sourceStatus(external).status).toBe('external');
   });
 });
+
+describe('database connection log messages', () => {
+  it('logs a first connection as info, and only a dropped connection as a warning', async () => {
+    const { connectionMessage } = await import('../src/config/db.js');
+    expect(connectionMessage(0, false)).toEqual({ level: 'info', text: 'Connecting to MongoDB' });
+    expect(connectionMessage(0, true)).toEqual({ level: 'warn', text: 'MongoDB connection dropped; reconnecting' });
+    expect(connectionMessage(3, true)).toEqual({ level: 'warn', text: 'MongoDB connection is closing; reconnecting' });
+  });
+});
