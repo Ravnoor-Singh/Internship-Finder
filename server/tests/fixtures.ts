@@ -255,3 +255,19 @@ export const waasOrganicFixture = {
     { title: 'Full Stack Engineer at Ohm', link: 'https://www.workatastartup.com/jobs/100834', snippet: 'Full-time role. You will work with our engineering team and mentor interns.' },
   ],
 };
+
+/** SerpApi Google Search: site:welcometothejungle.com ... intern */
+export const wttjOrganicFixture = {
+  organic_results: [
+    // The title's middle part is not the company; the URL names it.
+    { title: 'Full Stack Engineer Intern (Growth) - Internship in London - Welcome to the Jungle', link: 'https://www.welcometothejungle.com/en/companies/runna/jobs/full-stack-engineer-intern-growth_london_abc123', snippet: 'Join Runna in London.' },
+  ],
+};
+
+/** SerpApi Google Search: site:startup.jobs ... intern */
+export const startupJobsOrganicFixture = {
+  organic_results: [
+    { title: 'Full Stack Developer Intern (AI Focus @ Class of 2026', link: 'https://startup.jobs/full-stack-developer-intern-ai-focus-acme-10551234', snippet: 'AI focused internship.' },
+    { title: 'Full Stack Developer Intern at Walrus', link: 'https://startup.jobs/full-stack-developer-intern-walrus-10545034', snippet: 'Remote internship.' },
+  ],
+};

@@ -227,6 +227,8 @@ describe('source adapters (mocked responses)', () => {
       'engine=google_jobs': fx.boardJobsFixture,
       'site%3Awellfound.com': fx.wellfoundOrganicFixture,
       'site%3Aworkatastartup.com': fx.waasOrganicFixture,
+      'site%3Awelcometothejungle.com': fx.wttjOrganicFixture,
+      'site%3Astartup.jobs': fx.startupJobsOrganicFixture,
       'engine=google&': { organic_results: [] },
     });
 
@@ -273,6 +275,17 @@ describe('source adapters (mocked responses)', () => {
       expect(jobs[0]).toMatchObject({ company: 'Lowes', applyUrl: 'https://hiringcafe.com/job/software-engineering-intern-abc' });
     });
 
+    it('Welcome to the Jungle takes the company from the posting URL, not from the title', async () => {
+      const jobs = await board('welcometothejungle').search!(q, { http: fakeHttp(routes()) });
+      expect(jobs.map((j) => [j.title, j.company])).toEqual([['Full Stack Engineer Intern (Growth)', 'Runna']]);
+    });
+
+    it('Startup.jobs never takes "Class of 2026" (or any text inside an open bracket) as the company', async () => {
+      const jobs = await board('startupjobs').search!(q, { http: fakeHttp(routes()) });
+      // The first result has no reliable company, so it is left out rather than shown with a wrong one.
+      expect(jobs.map((j) => [j.title, j.company])).toEqual([['Full Stack Developer Intern', 'Walrus']]);
+    });
+
     it('a board Google has not indexed returns nothing instead of other sites\' listings', async () => {
       const http = fakeHttp({ 'engine=google_jobs': fx.boardJobsFixture, 'engine=google&': fx.wellfoundOrganicFixture });
       expect(await board('startupjobs').search!(q, { http })).toEqual([]);
@@ -297,6 +310,9 @@ describe('source adapters (mocked responses)', () => {
     expect(parseResultTitle('Frontend Intern - Acme - Wellfound', 'Wellfound', wf)).toMatchObject({ title: 'Frontend Intern', company: 'Acme' });
     expect(parseResultTitle('Acme hiring Data Intern in Paris', 'Welcome to the Jungle', ['welcometothejungle.com'])).toEqual({ company: 'Acme', title: 'Data Intern', location: 'Paris' });
     expect(parseResultTitle('Backend Intern at ...', 'Wellfound', wf).company).toBeUndefined();
+    expect(parseResultTitle('Full Stack Developer Intern (AI Focus @ Class of 2026', 'Startup.jobs', ['startup.jobs'])).toEqual({ title: 'Full Stack Developer Intern (AI Focus @ Class of 2026' });
+    expect(parseResultTitle('Data Intern (Paris) at Acme', 'Startup.jobs', ['startup.jobs'])).toMatchObject({ title: 'Data Intern (Paris)', company: 'Acme' });
+    expect(parseResultTitle('Frontend Intern - Internship in London - Welcome to the Jungle', 'Welcome to the Jungle', ['welcometothejungle.com']).company).toBeUndefined();
   });
 
   it('recognises postings for a season that is already over', () => {
