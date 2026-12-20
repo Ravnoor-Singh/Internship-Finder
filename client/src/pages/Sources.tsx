@@ -5,7 +5,7 @@ import { ExternalLink, KeyRound, PlugZap, RefreshCw } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import type { SourceInfo, SourceStatus, SourceTestResult } from '../lib/types';
 import { timeAgo } from '../lib/format';
-import { Button, Card, PageHeader, Skeleton } from '../components/ui';
+import { Button, Card, ErrorState, PageHeader, PageSkeleton } from '../components/ui';
 import { SOURCE_STATUS, SourceStatusBadge } from '../components/SourceStatus';
 import { summarizeSourceChecks } from '../lib/sourceChecks';
 
@@ -96,10 +96,12 @@ export default function Sources() {
         ))}
       </div>
 
-      {q.isLoading && <Skeleton className="h-96" />}
+      {q.isLoading && <PageSkeleton rows={3} />}
+      {q.isError && <ErrorState title="Could not load the job sources" error={q.error} onRetry={() => void q.refetch()} />}
       {q.data && (
         <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* relative: keeps the visually hidden header cell inside the scroll area on small screens */}
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500">
                 <tr>

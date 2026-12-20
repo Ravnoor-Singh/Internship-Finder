@@ -349,6 +349,10 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(d.body.totals.discovered).toBeGreaterThan(0);
     expect(d.body.totals.sourcesSearched).toBe(4); // remotive, himalayas, weworkremotely, simplify (remoteok failed)
     expect(d.body.topMatches.length).toBeGreaterThan(0);
+    expect(d.body.recentSearches.length).toBeGreaterThan(0);
+    expect(d.body.recentSearches[0]).toMatchObject({ status: 'completed' });
+    expect(d.body.recentSearches[0].sources).toBeUndefined(); // the list stays small
+    expect(Array.isArray(d.body.upcoming)).toBe(true);
   });
 
   it('shows job details, saves, excludes and tracks applications', async () => {

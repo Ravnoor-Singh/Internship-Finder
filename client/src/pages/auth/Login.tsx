@@ -5,10 +5,10 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
-import { Button, Field, Input } from '../../components/ui';
-import { AuthLayout } from './AuthLayout';
+import { Button, Field, Input, PasswordInput } from '../../components/ui';
+import { AuthLayout, FormError } from './AuthLayout';
 
-const schema = z.object({ email: z.email('Enter a valid email'), password: z.string().min(1, 'Enter your password') });
+const schema = z.object({ email: z.email('Enter a valid email address'), password: z.string().min(1, 'Enter your password') });
 type Form = z.infer<typeof schema>;
 
 export default function Login() {
@@ -28,22 +28,20 @@ export default function Login() {
     }
   };
   return (
-    <AuthLayout title="Welcome back" subtitle="Log in to see your matched internships." footer={<>New here? <Link to="/register" className="font-medium text-brand-700 hover:underline">Create an account</Link></>}>
+    <AuthLayout title="Welcome back" subtitle="Log in to see your matched internships." footer={<>New here? <Link to="/register" className="link">Create an account</Link></>}>
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <Field label="Email" error={formState.errors.email?.message}>
-          <Input type="email" autoComplete="email" {...register('email')} />
+          <Input type="email" autoComplete="email" autoFocus {...register('email')} />
         </Field>
         <Field label="Password" error={formState.errors.password?.message}>
-          <Input type="password" autoComplete="current-password" {...register('password')} />
+          <PasswordInput autoComplete="current-password" {...register('password')} />
         </Field>
         <div className="flex justify-end">
-          <Link to="/forgot-password" className="text-[13px] font-medium text-brand-700 hover:underline">
-            Forgot password?
-          </Link>
+          <Link to="/forgot-password" className="link text-[13px]">Forgot password?</Link>
         </div>
-        {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        <FormError message={error} />
         <Button type="submit" className="w-full" loading={formState.isSubmitting}>
-          Log in
+          {formState.isSubmitting ? 'Logging in…' : 'Log in'}
         </Button>
       </form>
     </AuthLayout>

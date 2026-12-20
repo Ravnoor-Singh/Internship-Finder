@@ -133,7 +133,9 @@ export async function dashboard(req: Request, res: Response) {
       },
     },
   ]);
-  const [bySource, byMode, missing, top, lastSearch, shortlisted, appsByStatus, searches] = await Promise.all([
+  const now = new Date();
+  const soon = new Date(now.getTime() + 14 * 86400e3);
+  const [bySource, byMode, missing, top, recentSearches, shortlisted, appsByStatus, searches, upcoming] = await Promise.all([
     JobMatch.aggregate([
       { $match: { user: u.oid, relevant: true, excluded: false } },
       { $lookup: { from: 'jobs', localField: 'job', foreignField: '_id', as: 'job' } },
@@ -156,11 +158,23 @@ export async function dashboard(req: Request, res: Response) {
       { $limit: 8 },
     ]),
     JobMatch.find({ user: u.oid, relevant: true, excluded: false }).sort({ score: -1, postedAt: -1 }).limit(5).populate('job', 'title company companyLogo workMode location stipend applyUrl postedAt isInternship').lean(),
-    SearchHistory.findOne({ user: u.oid }).sort({ createdAt: -1 }).lean(),
+    SearchHistory.find({ user: u.oid }).sort({ createdAt: -1 }).limit(3).select('status trigger roles totals startedAt finishedAt createdAt sources.status').lean(),
     SavedJob.countDocuments({ user: u.oid }),
     Application.aggregate([{ $match: { user: u.oid } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
     SearchHistory.countDocuments({ user: u.oid }),
+    // What needs attention next: interviews and follow-ups in the next two weeks (or overdue follow-ups).
+    Application.find({
+      user: u.oid,
+      status: { $nin: ['rejected', 'not_interested', 'offer_received'] },
+      $or: [{ interviewAt: { $gte: new Date(now.getTime() - 86400e3), $lte: soon } }, { followUpAt: { $lte: soon } }],
+    })
+      .sort({ interviewAt: 1, followUpAt: 1 })
+      .limit(5)
+      .select('job status interviewAt followUpAt')
+      .populate('job', 'title company companyLogo')
+      .lean(),
   ]);
+  const lastSearch = recentSearches[0] ?? null;
   const t = totals ?? { total: 0, relevant: 0, excluded: 0, avgRelevant: null, b90: 0, b75: 0, b60: 0, b40: 0, b0: 0 };
   res.json({
     totals: {
@@ -188,6 +202,8 @@ export async function dashboard(req: Request, res: Response) {
     topMissingSkills: missing.map((m) => ({ skill: m._id, count: m.n })),
     topMatches: top,
     applications: Object.fromEntries(appsByStatus.map((a) => [a._id, a.n])),
+    recentSearches: recentSearches.map((r) => ({ _id: r._id, status: r.status, trigger: r.trigger, roles: r.roles, totals: r.totals, startedAt: r.startedAt ?? r.createdAt, finishedAt: r.finishedAt })),
+    upcoming: upcoming.filter((a) => a.job),
   });
 }
 

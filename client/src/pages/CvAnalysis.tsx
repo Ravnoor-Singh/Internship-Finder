@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { GraduationCap, Plus, RefreshCw, Save, Sparkles, Trash2, Wrench, BriefcaseBusiness, Award, FolderGit2 } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import type { Resume, ResumeAnalysis } from '../lib/types';
 import { SKILL_SUGGESTIONS } from '../lib/format';
-import { Button, Card, EmptyState, Field, Input, PageHeader, SectionTitle, Skeleton, TagInput, Textarea } from '../components/ui';
+import { Button, Card, EmptyState, ErrorState, Field, Input, LinkButton, Notice, PageHeader, PageSkeleton, SectionTitle, TagInput, Textarea } from '../components/ui';
 
 export default function CvAnalysis() {
   const qc = useQueryClient();
@@ -40,12 +39,13 @@ export default function CvAnalysis() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (q.isLoading) return <Skeleton className="h-96 w-full" />;
+  if (q.isLoading) return <PageSkeleton rows={4} />;
+  if (q.isError) return <ErrorState title="Could not load your CV analysis" error={q.error} onRetry={() => void q.refetch()} />;
   if (!q.data?.resume || !a)
     return (
       <>
         <PageHeader title="CV analysis" />
-        <EmptyState icon={<Sparkles className="size-6" />} title="No CV yet" description="Upload your CV first. We will extract your skills and experience here." action={<Link to="/cv" className="inline-flex h-9 items-center rounded-lg bg-brand-600 px-3.5 text-sm font-medium text-white">Upload CV</Link>} />
+        <EmptyState icon={<Sparkles className="size-6" />} title="No CV yet" description="Upload your CV first. We will extract your skills and experience here." action={<LinkButton to="/cv">Upload CV</LinkButton>} />
       </>
     );
 
@@ -70,6 +70,10 @@ export default function CvAnalysis() {
           </>
         }
       />
+
+      <Notice className="mb-6" tone="info" icon={<Sparkles className="size-4" />} title={`Extracted automatically by the ${q.data.resume.analysis.analyzedBy === 'ai' ? 'AI-assisted' : 'built-in'} analyser`}>
+        This is a best effort and can miss or misread details. What you save here is what matching uses.
+      </Notice>
 
       <div className="grid gap-6">
         <Card className="p-5">
@@ -164,7 +168,7 @@ export default function CvAnalysis() {
       </div>
 
       {dirty && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 px-4 py-3 backdrop-blur lg:left-60">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 px-4 py-3 backdrop-blur lg:left-60" role="region" aria-label="Unsaved changes">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
             <p className="text-sm text-zinc-600">You have unsaved changes.</p>
             <div className="flex gap-2">

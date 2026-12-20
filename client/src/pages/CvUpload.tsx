@@ -8,7 +8,7 @@ import { ArrowRight, CheckCircle2, Download, FileText, RefreshCw, Trash2, Upload
 import { api, downloadFile, errorMessage } from '../lib/api';
 import type { Resume } from '../lib/types';
 import { formatBytes, formatDateTime } from '../lib/format';
-import { Badge, Button, Card, Modal, PageHeader, Skeleton } from '../components/ui';
+import { Badge, Button, Card, ConfirmDialog, ErrorState, LinkButton, Notice, PageHeader, Skeleton } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
 
 const ACCEPT = {
@@ -74,12 +74,14 @@ export default function CvUpload() {
 
   return (
     <div>
-      <PageHeader title="Your CV" description="Upload your CV and we will find your skills, education, projects and experience." />
+      <PageHeader title="Your CV" description="Upload your CV and we will find your skills, education, projects and experience. You can review and correct everything." />
 
-      {q.isLoading ? (
+      {q.isError ? (
+        <ErrorState title="Could not load your CV" error={q.error} onRetry={() => void q.refetch()} />
+      ) : q.isLoading ? (
         <Skeleton className="h-56 w-full" />
       ) : (
-        <div className="grid gap-6 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
           <div className="lg:col-span-3">
             <div
               {...dz.getRootProps()}
@@ -89,12 +91,12 @@ export default function CvUpload() {
                 upload.isPending && 'pointer-events-none opacity-80',
               )}
             >
-              <input {...dz.getInputProps()} aria-label="Upload CV" />
+              <input {...dz.getInputProps()} aria-label={resume ? 'Replace your CV: choose a PDF, DOC or DOCX file' : 'Upload your CV: choose a PDF, DOC or DOCX file'} />
               <div className="flex size-12 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
                 <UploadCloud className="size-6" />
               </div>
               {upload.isPending ? (
-                <div className="mt-4 w-full max-w-xs">
+                <div className="mt-4 w-full max-w-xs" role="status" aria-live="polite">
                   <p className="text-sm font-medium text-zinc-900">{progress !== null && progress < 100 ? `Uploading… ${progress}%` : 'Reading and analysing your CV…'}</p>
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-100">
                     <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${progress ?? 100}%` }} />
@@ -104,10 +106,16 @@ export default function CvUpload() {
                 <>
                   <p className="mt-4 text-sm font-medium text-zinc-900">{dz.isDragActive ? 'Drop your CV here' : resume ? 'Drop a new file to replace your CV' : 'Drag and drop your CV here'}</p>
                   <p className="mt-1 text-xs text-zinc-500">PDF, DOC or DOCX · up to {maxMb} MB · or click to choose a file</p>
+                  <span className="btn btn-sm btn-secondary mt-4">Choose a file</span>
                 </>
               )}
             </div>
-            <p className="mt-3 text-xs text-zinc-500">Your CV is stored privately. It is never shared or made public, and you can delete it at any time.</p>
+            <p className="mt-3 text-xs text-zinc-500">Your CV is stored privately. It is never sent to job sites, never made public, and you can delete it at any time.</p>
+            {upload.isError && (
+              <Notice className="mt-4" tone="error" title="The upload did not work">
+                {errorMessage(upload.error)} Scanned or image-only CVs cannot be read; export a text-based PDF or DOCX instead.
+              </Notice>
+            )}
           </div>
 
           <div className="lg:col-span-2">
@@ -147,10 +155,11 @@ export default function CvUpload() {
                   Analysed by {resume.analysis.analyzedBy === 'ai' ? 'AI + rules' : 'built-in analyser'}
                   {resume.editedByUser && ' · edited by you'}
                 </p>
+                <p className="mt-1 text-xs text-zinc-500">Automatic extraction can miss or misread details. Please check the analysis.</p>
                 <div className="mt-5 flex flex-wrap gap-2">
-                  <Link to="/cv/analysis" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 text-sm font-medium text-white shadow-card hover:bg-brand-700">
-                    Review analysis <ArrowRight className="size-4" />
-                  </Link>
+                  <LinkButton to="/cv/analysis" className="flex-row-reverse" icon={<ArrowRight className="size-4" aria-hidden />}>
+                    Review analysis
+                  </LinkButton>
                   <Button variant="secondary" icon={<Download className="size-4" />} onClick={() => downloadFile('/resume/file', resume.originalName).catch((e) => toast.error(errorMessage(e)))}>
                     Download
                   </Button>
@@ -172,26 +181,23 @@ export default function CvUpload() {
                   <li>• Projects and the technologies they use</li>
                   <li>• Certifications and achievements</li>
                 </ul>
-                <p className="mt-4 text-xs text-zinc-500">Scanned image CVs cannot be read. Please upload a text-based PDF or Word file.</p>
+                <p className="mt-4 text-xs text-zinc-500">Scanned image CVs cannot be read. Please upload a text-based PDF or Word file. Extraction is automatic and can make mistakes, so you can correct everything afterwards.</p>
+                <Link to="/preferences" className="link mt-3 inline-block text-[13px]">No CV at hand? Set your preferences first</Link>
               </Card>
             )}
           </div>
         </div>
       )}
 
-      <Modal
+      <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
+        onConfirm={() => del.mutate()}
+        loading={del.isPending}
         title="Delete your CV?"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>Cancel</Button>
-            <Button variant="danger" loading={del.isPending} onClick={() => del.mutate()}>Delete CV</Button>
-          </>
-        }
-      >
-        <p className="text-sm text-zinc-600">This permanently removes the file and its analysis. Match scores will be recalculated without your CV skills.</p>
-      </Modal>
+        confirmLabel="Delete CV"
+        description="This permanently removes the file and its analysis. It cannot be undone. Match scores will be recalculated without your CV skills."
+      />
     </div>
   );
 }

@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Download, Eye, FileDown, FileSpreadsheet, FileText } from 'lucide-react';
 import { api, downloadFile, errorMessage, openPdf } from '../lib/api';
 import type { Report } from '../lib/types';
-import { Button, Card, ChoiceChips, Field, PageHeader, SectionTitle } from '../components/ui';
+import { Button, Card, ChoiceChips, Field, LinkButton, Notice, PageHeader, SectionTitle } from '../components/ui';
 
 interface Facets {
   countries: { value: string; count: number }[];
@@ -38,8 +38,13 @@ export default function ReportGenerator() {
 
   return (
     <div>
-      <PageHeader title="Internship report" description="Build a professional PDF of your internships with clickable application links." actions={<Link to="/reports/history" className="text-[13px] font-medium text-brand-700 hover:underline">Previous reports</Link>} />
-      <div className="grid gap-6 lg:grid-cols-3">
+      <PageHeader title="Internship report" description="Build a professional PDF of your internships with clickable application links." actions={<LinkButton to="/reports/history" variant="secondary">Previous reports</LinkButton>} />
+      {facets.isError && (
+        <Notice className="mb-6" tone="warning" title="Filter options could not be loaded">
+          You can still generate a report; only the role, country and source filters are unavailable.
+        </Notice>
+      )}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card className="p-5">
             <SectionTitle title="Which internships?" />
@@ -57,7 +62,7 @@ export default function ReportGenerator() {
               ))}
             </div>
             <Field label={`Only internships with a match of at least ${minScore}%`} className="mt-5">
-              <input type="range" min={0} max={95} step={5} value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} className="w-full accent-brand-600" />
+              <input type="range" min={0} max={95} step={5} value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} className="w-full" aria-label="Minimum match" aria-valuetext={`${minScore}%`} />
             </Field>
           </Card>
 

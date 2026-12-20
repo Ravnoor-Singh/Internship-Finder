@@ -74,21 +74,25 @@ export default function ImportJob() {
 
   return (
     <div>
-      <PageHeader title="Import a job" description="Found an internship on Internshala, LinkedIn, Wellfound or anywhere else? Paste its link to add it to your dashboard." />
-      <div className="grid gap-6 lg:grid-cols-3">
+      <PageHeader title="Import a job" description="Found an internship on Internshala, LinkedIn, Wellfound or anywhere else? Paste its link to score it and track it with everything else. Imported jobs are private to you." />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card className="p-5">
             <SectionTitle title="1. Paste the link" description="We read the page once, only if the site's robots.txt allows it. Pages behind a login cannot be read — just type the details." />
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
-                <Link2 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
-                <Input className="pl-9" type="url" placeholder="https://…" value={f.url} onChange={(e) => set({ url: e.target.value })} />
+                <Link2 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" aria-hidden />
+                <Input className="pl-9" type="url" inputMode="url" aria-label="Job listing link" placeholder="https://…" value={f.url} onChange={(e) => set({ url: e.target.value })} />
               </div>
               <Button variant="secondary" icon={<Wand2 className="size-4" />} loading={preview.isPending} disabled={!/^https?:\/\/.+/.test(f.url)} onClick={() => preview.mutate()}>
                 Fetch details
               </Button>
             </div>
-            {note && <p className="mt-3 rounded-lg bg-zinc-50 px-3 py-2 text-[13px] text-zinc-700">{note}</p>}
+            {note && (
+              <p role="status" className={`mt-3 rounded-lg px-3 py-2 text-[13px] ${preview.isError ? 'border border-amber-200 bg-amber-50 text-amber-900' : 'bg-zinc-50 text-zinc-700'}`}>
+                {note}
+              </p>
+            )}
           </Card>
 
           <Card className="p-5">

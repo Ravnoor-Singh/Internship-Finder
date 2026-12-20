@@ -6,7 +6,7 @@ import { AlertTriangle, ExternalLink, KeyRound, Play, Radar, SlidersHorizontal }
 import { api, errorMessage } from '../lib/api';
 import type { Preferences, Resume, SearchRecord, SourceInfo } from '../lib/types';
 import { WORK_MODE_LABEL } from '../lib/format';
-import { Badge, Button, Card, PageHeader, SectionTitle, Skeleton } from '../components/ui';
+import { Badge, Button, Card, ErrorState, LinkButton, Notice, PageHeader, PageSkeleton, SectionTitle } from '../components/ui';
 import { SourceStatusBadge } from '../components/SourceStatus';
 
 export default function SearchStart() {
@@ -34,8 +34,25 @@ export default function SearchStart() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (prefs.isLoading || sources.isLoading) return <Skeleton className="h-96 w-full" />;
-  const p = prefs.data!;
+  if (prefs.isLoading || sources.isLoading) return <PageSkeleton rows={3} />;
+  // Without preferences or the source list there is nothing to configure: say so instead of crashing.
+  if (prefs.isError || sources.isError || !prefs.data || !sources.data) {
+    return (
+      <>
+        <PageHeader title="Search internships" />
+        <ErrorState
+          title="Could not prepare the search"
+          error={prefs.error ?? sources.error}
+          onRetry={() => {
+            void prefs.refetch();
+            void sources.refetch();
+          }}
+        />
+      </>
+    );
+  }
+  const p = prefs.data;
+  const catalog = sources.data;
   const running = history.data?.items.find((h) => h.status === 'running');
   const groups: { title: string; desc: string; mode: SourceInfo['mode'][] }[] = [
     { title: 'Searched directly', desc: 'Official APIs and public feeds, including company career boards. Results appear in your dashboard.', mode: ['api', 'feed'] },
@@ -47,21 +64,17 @@ export default function SearchStart() {
       <PageHeader title="Search internships" description="We search every selected source at the same time. One slow or failing source never stops the others." />
 
       {running && (
-        <Card className="mb-6 flex flex-col gap-3 border-brand-200 bg-brand-50/50 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="flex items-center gap-2 text-sm text-brand-900"><Radar className="size-4 animate-pulse" /> A search is running right now.</p>
-          <Link to={`/search/${running._id}`} className="text-sm font-medium text-brand-700 hover:underline">View progress</Link>
-        </Card>
+        <Notice className="mb-6" tone="info" icon={<Radar className="size-4 animate-pulse" />} title="A search is running right now" action={<LinkButton to={`/search/${running._id}`} size="sm" variant="secondary">View progress</LinkButton>}>
+          You can start a new one once it finishes.
+        </Notice>
       )}
-      {!resume.data?.resume && (
-        <Card className="mb-6 flex items-start gap-3 border-amber-200 bg-amber-50/60 p-4">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
-          <p className="text-sm text-amber-900">
-            No CV uploaded. Matching works best with your skills. <Link to="/cv" className="font-medium underline">Upload your CV</Link>
-          </p>
-        </Card>
+      {resume.isSuccess && !resume.data?.resume && (
+        <Notice className="mb-6" tone="warning" icon={<AlertTriangle className="size-4" />} title="No CV uploaded" action={<LinkButton to="/cv" size="sm" variant="secondary">Upload your CV</LinkButton>}>
+          Searching works, but match scores are much better with your skills.
+        </Notice>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card className="p-5">
             <SectionTitle title="Roles to search" description="Untick a role to leave it out of this search." right={<Link to="/preferences" className="text-[13px] font-medium text-brand-700 hover:underline">Edit</Link>} />
@@ -79,18 +92,34 @@ export default function SearchStart() {
                 })}
               </div>
             )}
-            {sources.data?.query.variants.length ? (
+            {catalog.query.variants.length ? (
               <p className="mt-4 text-xs text-zinc-500">
-                Also searching variations like: {sources.data.query.variants.slice(0, 6).join(' · ')}
+                Also searching variations like: {catalog.query.variants.slice(0, 6).join(' · ')}
               </p>
             ) : null}
           </Card>
 
           {groups.map((g) => {
-            const list = sources.data!.sources.filter((s) => g.mode.includes(s.mode));
+            const list = catalog.sources.filter((s) => g.mode.includes(s.mode));
             return (
               <Card key={g.title} className="p-5">
-                <SectionTitle title={g.title} description={g.desc} />
+                <SectionTitle
+                  title={g.title}
+                  description={g.desc}
+                  right={
+                    <button
+                      type="button"
+                      className="link shrink-0 cursor-pointer text-[13px]"
+                      onClick={() => {
+                        const keys = list.filter((s) => !(s.status === 'needs_key' && !s.externalLinks.length)).map((s) => s.key);
+                        const allOn = keys.every((k) => selected.includes(k));
+                        setSelected(allOn ? selected.filter((k) => !keys.includes(k)) : [...new Set([...selected, ...keys])]);
+                      }}
+                    >
+                      Toggle all
+                    </button>
+                  }
+                />
                 <div className="grid gap-2 sm:grid-cols-2">
                   {list.map((s) => {
                     // Sources with search links stay selectable without a key: they still add those links.
@@ -129,9 +158,12 @@ export default function SearchStart() {
               <div><dt className="text-xs text-zinc-500">Posted within</dt><dd className="text-zinc-800">{p.datePostedWithinDays ? `${p.datePostedWithinDays} days` : 'Any time'}</dd></div>
               <div><dt className="text-xs text-zinc-500">Sources selected</dt><dd className="text-zinc-800">{selected.length}</dd></div>
             </dl>
-            <Button size="lg" className="mt-5 w-full" icon={<Play className="size-4" />} loading={start.isPending} disabled={!!running || (!roles.length && !resume.data?.resume) || !selected.length} onClick={() => start.mutate()}>
-              Start search
+            <Button size="lg" className="mt-5 w-full" icon={<Play className="size-4" aria-hidden />} loading={start.isPending} disabled={!!running || (!roles.length && !resume.data?.resume) || !selected.length} onClick={() => start.mutate()}>
+              {start.isPending ? 'Starting…' : 'Start search'}
             </Button>
+            {!selected.length && <p className="mt-2 text-center text-xs text-amber-700">Select at least one source.</p>}
+            {!roles.length && !resume.data?.resume && <p className="mt-2 text-center text-xs text-amber-700">Add a role or upload your CV first.</p>}
+            <p className="mt-3 text-center text-xs text-zinc-500">Usually takes under a minute. You can leave the page; you will get a notification.</p>
             <Link to="/preferences" className="mt-3 flex items-center justify-center gap-1.5 text-[13px] font-medium text-zinc-600 hover:text-zinc-900">
               <SlidersHorizontal className="size-3.5" /> Change preferences
             </Link>

@@ -1,5 +1,9 @@
 @import 'tailwindcss';
 
+/*
+ * Design tokens. One brand hue (indigo) on a neutral zinc scale; semantic
+ * colours (emerald, amber, red, sky) are used only for status.
+ */
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --color-brand-50: #eef2ff;
@@ -10,22 +14,47 @@
   --color-brand-500: #6366f1;
   --color-brand-600: #4f46e5;
   --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
   --color-brand-900: #312e81;
+  --color-brand-950: #1e1b4b;
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
-  --shadow-pop: 0 10px 30px -10px rgb(15 23 42 / 0.25), 0 2px 6px rgb(15 23 42 / 0.06);
-  --animate-fade-in: fade-in 180ms ease-out;
+  --shadow-raised: 0 1px 3px rgb(15 23 42 / 0.06), 0 6px 16px -8px rgb(15 23 42 / 0.12);
+  --shadow-pop: 0 16px 40px -12px rgb(15 23 42 / 0.28), 0 2px 6px rgb(15 23 42 / 0.06);
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-slide-in: slide-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-up: slide-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
+@keyframes slide-in {
+  from { transform: translateX(-100%); }
+  to { transform: none; }
+}
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
 
 @layer base {
-  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; scroll-padding-top: 5rem; }
   body { @apply bg-zinc-50 text-zinc-900; font-feature-settings: 'cv11', 'ss01'; }
   ::selection { @apply bg-brand-100; }
-  :focus-visible { @apply outline-2 outline-offset-2 outline-brand-500; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-brand-600; }
+  [type='checkbox'], [type='radio'], [type='range'] { @apply accent-brand-600; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+/* Respect "reduce motion": no animated transitions or spinners spinning fast. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @layer components {
@@ -33,8 +62,32 @@
   .label { @apply mb-1.5 block text-[13px] font-medium text-zinc-700; }
   .input {
     @apply block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-card placeholder:text-zinc-400
-      transition focus:border-brand-500 focus:ring-3 focus:ring-brand-100 focus:outline-none disabled:bg-zinc-50 disabled:text-zinc-500;
+      transition focus:border-brand-500 focus:ring-3 focus:ring-brand-100 focus:outline-none disabled:bg-zinc-50 disabled:text-zinc-500
+      aria-[invalid=true]:border-red-400 aria-[invalid=true]:focus:ring-red-100;
   }
   .hint { @apply mt-1 text-xs text-zinc-500; }
-  .error-text { @apply mt-1 text-xs text-red-600; }
+  .error-text { @apply mt-1 text-xs font-medium text-red-600; }
+
+  /* Buttons, shared by <button> and router links so every action looks the same. */
+  .btn {
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition
+      select-none disabled:cursor-not-allowed aria-disabled:pointer-events-none aria-disabled:opacity-60;
+  }
+  .btn-sm { @apply h-8 gap-1.5 px-2.5 text-[13px]; }
+  .btn-md { @apply h-9 px-3.5 text-sm; }
+  .btn-lg { @apply h-11 px-5 text-[15px]; }
+  .btn-primary { @apply bg-brand-600 text-white shadow-card hover:bg-brand-700 active:bg-brand-800 disabled:bg-brand-300; }
+  .btn-secondary { @apply border border-zinc-300 bg-white text-zinc-800 shadow-card hover:border-zinc-400 hover:bg-zinc-50 disabled:text-zinc-400; }
+  .btn-ghost { @apply text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 disabled:text-zinc-400; }
+  .btn-subtle { @apply bg-zinc-100 text-zinc-800 hover:bg-zinc-200; }
+  .btn-dark { @apply bg-zinc-900 text-white shadow-card hover:bg-zinc-800; }
+  .btn-danger { @apply bg-red-600 text-white shadow-card hover:bg-red-700 disabled:bg-red-300; }
+
+  .link { @apply font-medium text-brand-700 underline-offset-2 hover:underline; }
+  .eyebrow { @apply text-[11px] font-semibold tracking-wider text-zinc-500 uppercase; }
+
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2
+      focus:text-sm focus:font-medium focus:text-zinc-900 focus:shadow-pop;
+  }
 }

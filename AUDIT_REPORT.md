@@ -1,12 +1,12 @@
 # Internship Finder: Audit Report
 
-Status: **Phase 2 of 5 done (critical and high-severity fixes)**. This report is updated at the end of every phase.
+Status: **Phase 3 of 5 done (UX/UI redesign, responsiveness, accessibility)**. This report is updated at the end of every phase.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Repository inspection, baseline builds and tests, findings | Done |
 | 2 | Critical and high-severity bug and security fixes | Done |
-| 3 | UX/UI redesign, responsiveness, accessibility | Planned |
+| 3 | UX/UI redesign, responsiveness, accessibility | Done |
 | 4 | Performance optimization | Planned |
 | 5 | Final testing and production-readiness review | Planned |
 
@@ -43,17 +43,53 @@ None of these is CRITICAL. The only CRITICAL entries in `npm audit` are in the d
 
 | # | Severity | Area | Finding | Status |
 |---|---|---|---|---|
-| U1 | MEDIUM | All data pages | No `isError` handling in any page (15 pages use `useQuery`, none renders an error). A failed request shows nothing or a misleading empty state | Confirmed |
+| U1 | MEDIUM | All data pages | No `isError` handling in any page (15 pages use `useQuery`, none renders an error). A failed request shows nothing or a misleading empty state | **Fixed (Phases 2 and 3)**: every data page has an error state with retry |
 | U2 | MEDIUM | `pages/Dashboard.tsx` | When `/dashboard` fails, the page renders only the header: no message, no retry | **Fixed (Phase 2)** |
 | U3 | MEDIUM | `pages/Results.tsx` | When `/matches` fails, nothing renders below the toolbar, and the header says "Loading…" forever | **Fixed (Phase 2)**, verified in the browser with the API stopped and restarted |
 | U4 | MEDIUM | `pages/SearchProgress.tsx` | A network error is shown as "Search not found". A search stuck in `running` polls every 1.5 s forever | **Fixed (Phase 2)** |
 | U5 | MEDIUM | Session expiry | A 401 on any protected request does not return the user to the login page | **Fixed (Phase 2)** |
-| U6 | LOW | `pages/Results.tsx` | The keyword box is uncontrolled: "Clear all filters" empties the URL but leaves the old text in the box. No active-filter chips | Confirmed |
-| U7 | LOW | `components/ui` `Field` | Labels are not linked to their inputs (`htmlFor` and `id` are missing). The Modal does not move or trap focus | Confirmed |
-| U8 | LOW | Forgot password | On a deployment without email, users are told a link "has been sent" but never get it | Confirmed (no SMTP variables on Vercel) |
-| U9 | LOW | Scheduled searches | The hour picker suggests local-time scheduling. On Vercel the cron runs once a day at 06:00 UTC, and times are computed in UTC | Confirmed |
+| U6 | LOW | `pages/Results.tsx` | The keyword box is uncontrolled: "Clear all filters" empties the URL but leaves the old text in the box. No active-filter chips | **Fixed (Phase 3)** |
+| U7 | LOW | `components/ui` `Field` | Labels are not linked to their inputs (`htmlFor` and `id` are missing). The Modal does not move or trap focus | **Fixed (Phase 3)** |
+| U8 | LOW | Forgot password | On a deployment without email, users are told a link "has been sent" but never get it | **Fixed (Phase 3)**: the page says when email is not set up (without revealing anything about accounts) |
+| U9 | LOW | Scheduled searches | The hour picker suggests local-time scheduling. On Vercel the cron runs once a day at 06:00 UTC, and times are computed in UTC | **Fixed (Phase 3)**: labelled UTC, with a note on how the hosted schedule runs |
 
-A full page-by-page redesign is planned for Phase 3.
+Further issues found and fixed during Phase 3:
+
+| # | Severity | Area | Finding | Status |
+|---|---|---|---|---|
+| U10 | MEDIUM | `pages/SearchStart.tsx` | If `/preferences` or `/sources` failed, the page dereferenced `prefs.data!` and crashed to a blank screen | **Fixed**: error state with retry |
+| U11 | MEDIUM | Mobile layout | At 360 px the dashboard was 535 px wide: page grids had no column template on mobile, so long text stretched them. The Sources page was 634 px wide: a visually hidden table header was absolutely positioned outside its scroll container | **Fixed**, and verified at 360 and 768 px on all 17 app pages |
+| U12 | LOW | Destructive actions | Removing an application, a search-history entry or a report happened on one click, with no confirmation | **Fixed**: confirmation dialogs (and "Undo" when unsaving) |
+| U13 | LOW | `pages/Preferences.tsx` | No unsaved-changes feedback, and every advanced field shown at once | **Fixed**: progressive disclosure, a dirty-state save bar, and a warning when leaving with unsaved changes |
+| U14 | LOW | `pages/Saved.tsx` | An empty bordered card rendered under the "Nothing saved" state | **Fixed** |
+
+### Phase 3: design system and page redesign
+
+**Design system** (`client/src/index.css`, `components/ui/index.tsx`):
+
+- One brand hue (indigo) on zinc neutrals; status colours only for meaning.
+- Shared `.btn` classes, so `<button>`, `LinkButton` and `ExternalButton` look identical.
+- `ExternalButton` only renders `http(s)` targets (`safeHref`), opens a new tab with `noopener noreferrer`, and announces "opens in a new tab".
+- `Field` links its label to its control (`for`/`id`, `aria-describedby`, `aria-invalid`) or exposes a labelled `group`.
+- `Modal` and `Drawer` move focus in, trap Tab, close on Escape, lock page scroll, and restore focus.
+- `Tabs` follow the WAI-ARIA tabs pattern (arrow keys).
+- New components: `PasswordInput` (show/hide), `ConfirmDialog`, `Notice`, `StatCard`, `ProgressBar`, `Disclosure`, `PageSkeleton`, `ErrorState`.
+- Reduced-motion support, visible focus rings, and a skip link.
+
+**Pages:**
+
+- **Landing:** problem and solution, how it works, an illustrative preview that is clearly labelled as not a real listing, features, privacy, and the real list of sources. No statistics or testimonials.
+- **Auth:** split layout, password visibility, a live password-rule checklist, inline validation, submission feedback, and an honest notice when email cannot be sent.
+- **Dashboard:** greeting with the next setup step and progress, KPI cards that link to their pages, top matches with their first reason, "Coming up" (interviews and follow-ups, from the new `upcoming` API field), the application journey, skills to learn, the score chart (lazy-loaded), and recent searches (new `recentSearches` field).
+- **Results:** filters in the URL; debounced, controlled keyword and stipend inputs; removable chips for every active filter; "Clear all"; counts on countries, sources and skills; a mobile filter drawer with "Show N results"; numbered pagination; a live result count; and an "updating" state that keeps the old results visible.
+- **Job card:** stipend, mode, location, posted date and deadline urgency; the top two reasons and the first issue; matching versus missing skills; and Hide, Save and Apply.
+- **Job details:** a prominent Apply button (sticky bar on mobile); a "Why this is an N% match" panel with the breakdown; skills you have, skills to learn and skills named in the listing; a collapsible long description; link verification; the application tracker with a history timeline; a 404 state.
+- **Applications:** stage overview (Interested, Applied, Interviewing, Offers, Closed) used as filters; cards that work on mobile; inline status changes; follow-up-overdue highlighting; confirmation before removal.
+- **Search progress:** a search where some sources failed reads "finished, N of M sources answered" plus an explanation, never "failed". Live progress for screen readers.
+- **Preferences:** numbered core sections, advanced sections collapsed, visa and work-authorisation section, UTC note for schedules.
+- **CV pages:** clear statements that extraction is automatic and can be wrong; upload errors explained; confirm before delete.
+- **Settings:** password visibility and validation.
+- **All pages:** page titles per route, consistent buttons, skeletons, empty states and error states.
 
 ## 2. Bug Audit
 
@@ -159,8 +195,9 @@ See the tables above. They are tracked into the next phases.
 |---|---|---|
 | `npm run typecheck --prefix server` | Pass | Pass |
 | `npm run build` (server `tsc` and client `tsc` plus `vite build`) | Pass | Pass |
-| `npm test` (Vitest and Supertest, in-memory MongoDB, external keys blanked) | 160 / 160 pass, 5 files | **179 / 179 pass**, 6 files (19 new regression tests in `tests/security.test.ts`) |
+| `npm test` (Vitest and Supertest, in-memory MongoDB, external keys blanked) | 160 / 160 pass, 5 files | **179 / 179 pass**, 6 files (19 new regression tests in `tests/security.test.ts`, plus dashboard API assertions in Phase 3) |
 | `npm audit` (root, server, client) | Server: 3 critical (dev-only) | **0 vulnerabilities** in all three |
+| Browser checks (Phase 3, local dev server) | | Every app page at 360 px and 768 px has no horizontal overflow (scripted check of `scrollWidth` and unclipped elements). Visual checks at 1366 px and 390 px. A real search with two free public sources (Remotive, Himalayas) ran end to end. Keyword filter, filter chips, mobile drawer focus and scroll lock all verified |
 
 ## 10. Production Readiness (baseline)
 

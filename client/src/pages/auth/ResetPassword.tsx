@@ -3,10 +3,11 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { toast } from 'sonner';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
-import { Button, Field, Input } from '../../components/ui';
-import { AuthLayout } from './AuthLayout';
+import { Button, Field, Notice, PasswordInput } from '../../components/ui';
+import { AuthLayout, FormError, PasswordRules } from './AuthLayout';
 import { passwordRule } from './Register';
 
 const schema = z.object({ password: passwordRule, confirm: z.string() }).refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'Passwords do not match' });
@@ -15,14 +16,17 @@ type Form = z.infer<typeof schema>;
 export default function ResetPassword() {
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
-  const { register, handleSubmit, formState } = useForm<Form>({ resolver: zodResolver(schema) });
+  const validToken = /^[a-f\d]{64}$/i.test(token);
+  const { register, handleSubmit, formState, watch } = useForm<Form>({ resolver: zodResolver(schema), mode: 'onTouched' });
   const [error, setError] = useState('');
   const { refresh } = useAuth();
   const nav = useNavigate();
   return (
-    <AuthLayout title="Choose a new password" footer={<Link to="/forgot-password" className="font-medium text-brand-700 hover:underline">Need a new link?</Link>}>
-      {!token ? (
-        <p className="text-sm text-zinc-600">This page needs the link from your reset email.</p>
+    <AuthLayout title="Choose a new password" subtitle="You will be signed out on every other device." footer={<Link to="/forgot-password" className="link">Need a new link?</Link>}>
+      {!validToken ? (
+        <Notice tone="warning" title="This link is incomplete">
+          Open the link from your reset email again, or request a new one.
+        </Notice>
       ) : (
         <form
           className="space-y-4"
@@ -32,19 +36,23 @@ export default function ResetPassword() {
             try {
               await api.post('/auth/reset-password', { token, password });
               await refresh();
+              toast.success('Password changed. You are logged in.');
               nav('/dashboard', { replace: true });
             } catch (e) {
               setError(errorMessage(e));
             }
           })}
         >
-          <Field label="New password" hint="At least 8 characters, with a letter and a number." error={formState.errors.password?.message}>
-            <Input type="password" autoComplete="new-password" {...register('password')} />
-          </Field>
+          <div>
+            <Field label="New password" error={formState.errors.password?.message}>
+              <PasswordInput autoComplete="new-password" autoFocus {...register('password')} />
+            </Field>
+            <PasswordRules value={watch('password') ?? ''} />
+          </div>
           <Field label="Confirm password" error={formState.errors.confirm?.message}>
-            <Input type="password" autoComplete="new-password" {...register('confirm')} />
+            <PasswordInput autoComplete="new-password" {...register('confirm')} />
           </Field>
-          {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <FormError message={error} />
           <Button type="submit" className="w-full" loading={formState.isSubmitting}>
             Save new password
           </Button>

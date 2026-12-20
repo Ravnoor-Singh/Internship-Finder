@@ -5,8 +5,8 @@ import clsx from 'clsx';
 import { ArrowRight, CheckCircle2, CircleDashed, ExternalLink, KeyRound, Loader2, XCircle, Link2 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { SearchRecord, SourceRun } from '../lib/types';
-import { formatDateTime } from '../lib/format';
-import { Badge, Card, EmptyState, ErrorState, PageHeader, SectionTitle, Skeleton } from '../components/ui';
+import { formatDateTime, plural } from '../lib/format';
+import { Badge, Card, EmptyState, ErrorState, LinkButton, Notice, PageHeader, PageSkeleton, SectionTitle } from '../components/ui';
 import { AxiosError } from 'axios';
 
 function StatusIcon({ s }: { s: SourceRun['status'] }) {
@@ -40,7 +40,7 @@ export default function SearchProgress() {
     }
   }, [s?.status, qc]);
 
-  if (q.isLoading) return <Skeleton className="h-96 w-full" />;
+  if (q.isLoading) return <PageSkeleton rows={2} />;
   if (q.isError && !(q.error instanceof AxiosError && q.error.response?.status === 404)) {
     return <ErrorState title="Could not load this search" error={q.error} onRetry={() => void q.refetch()} />;
   }
@@ -50,7 +50,7 @@ export default function SearchProgress() {
         icon={<XCircle className="size-6" />}
         title="Search not found"
         description="It may have been deleted. Your search history lists every search you ran."
-        action={<Link to="/history" className="inline-flex h-9 items-center rounded-lg bg-brand-600 px-3.5 text-sm font-medium text-white">Open search history</Link>}
+        action={<LinkButton to="/history">Open search history</LinkButton>}
       />
     );
   }
@@ -61,23 +61,44 @@ export default function SearchProgress() {
   // Also live sources that could not run this time but have search links to fall back on.
   const external = s.sources.filter((x) => x.mode === 'external' || (x.status === 'skipped' && x.externalLinks.length > 0));
   const finished = s.status === 'completed' || s.status === 'failed';
+  const okCount = auto.filter((x) => x.status === 'ok').length;
+  const failedCount = auto.filter((x) => x.status === 'error').length;
+  const title = !finished
+    ? 'Searching…'
+    : s.status === 'failed'
+      ? okCount > 0
+        ? 'Search stopped early'
+        : 'Search did not finish'
+      : failedCount > 0
+        ? `Search finished · ${okCount} of ${okCount + failedCount} sources answered`
+        : 'Search finished';
 
   return (
     <div>
       <PageHeader
-        title={finished ? (s.status === 'completed' ? 'Search finished' : 'Search failed') : 'Searching…'}
+        title={title}
         description={`Started ${formatDateTime(s.startedAt ?? s.createdAt)}${s.trigger === 'scheduled' ? ' · scheduled search' : ''}`}
         actions={
-          s.status === 'completed' && (
-            <Link to={`/results?search=${s._id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 text-sm font-medium text-white shadow-card hover:bg-brand-700">
-              View {s.totals.relevant} relevant results <ArrowRight className="size-4" />
-            </Link>
+          finished && (
+            <>
+              <LinkButton to="/search" variant="secondary">New search</LinkButton>
+              {s.status === 'completed' && (
+                <LinkButton to={`/results?search=${s._id}${s.totals.relevant ? '' : '&view=all'}`} className="flex-row-reverse" icon={<ArrowRight className="size-4" aria-hidden />}>
+                  {s.totals.relevant ? `View ${plural(s.totals.relevant, 'relevant result')}` : `View all ${s.totals.unique} listings`}
+                </LinkButton>
+              )}
+            </>
           )
         }
       />
 
+      {s.status === 'completed' && failedCount > 0 && okCount > 0 && (
+        <Notice className="mb-6" tone="info" title="Some sources could not be searched this time">
+          Results from the {okCount} sources that answered are kept and scored. The reason for each failed source is listed below; try again later or check the Job sources page.
+        </Notice>
+      )}
       <Card className="mb-6 p-5">
-        <div className="flex items-center justify-between text-sm">
+        <div className="flex items-center justify-between text-sm" aria-live="polite">
           <span className="font-medium text-zinc-800">{done} of {auto.length} sources done</span>
           <span className="text-zinc-500 tabular-nums">{pct}%</span>
         </div>

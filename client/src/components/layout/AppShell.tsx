@@ -6,6 +6,7 @@ import {
   Bell,
   Bookmark,
   BriefcaseBusiness,
+  CheckCheck,
   FileDown,
   FileText,
   History,
@@ -18,15 +19,23 @@ import {
   Settings,
   SlidersHorizontal,
   Sparkles,
-  X,
+  type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { api } from '../../lib/api';
 import { timeAgo } from '../../lib/format';
 import type { NotificationItem } from '../../lib/types';
+import { Drawer, LinkButton } from '../ui';
 import { Logo } from './Logo';
 
-const NAV: { section: string; items: { to: string; label: string; icon: typeof Search; end?: boolean }[] }[] = [
+interface NavItem {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  end?: boolean;
+}
+
+const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Discover',
     items: [
@@ -48,7 +57,7 @@ const NAV: { section: string; items: { to: string; label: string; icon: typeof S
     section: 'Track',
     items: [
       { to: '/saved', label: 'Saved', icon: Bookmark },
-      { to: '/applications', label: 'My applications', icon: BriefcaseBusiness },
+      { to: '/applications', label: 'Applications', icon: BriefcaseBusiness },
       { to: '/import', label: 'Import a job', icon: Link2 },
     ],
   },
@@ -61,122 +70,83 @@ const NAV: { section: string; items: { to: string; label: string; icon: typeof S
   },
 ];
 
+const FOOTER_NAV: NavItem[] = [
+  { to: '/sources', label: 'Job sources', icon: Plug },
+  { to: '/settings', label: 'Settings', icon: Settings },
+];
+
+/** Tab titles per route, so browser history and screen readers announce where the user is. */
+const TITLES: [RegExp, string][] = [
+  [/^\/dashboard/, 'Dashboard'],
+  [/^\/search\/./, 'Search progress'],
+  [/^\/search/, 'New search'],
+  [/^\/results/, 'Internships'],
+  [/^\/jobs\//, 'Internship details'],
+  [/^\/history/, 'Search history'],
+  [/^\/cv\/analysis/, 'CV analysis'],
+  [/^\/cv/, 'Your CV'],
+  [/^\/preferences/, 'Preferences'],
+  [/^\/saved/, 'Saved internships'],
+  [/^\/applications/, 'Applications'],
+  [/^\/import/, 'Import a job'],
+  [/^\/reports\/history/, 'Report history'],
+  [/^\/reports/, 'PDF report'],
+  [/^\/sources/, 'Job sources'],
+  [/^\/settings/, 'Settings'],
+];
+
+const navClass = ({ isActive }: { isActive: boolean }) =>
+  clsx(
+    'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] font-medium transition',
+    isActive ? 'bg-white text-zinc-900 shadow-card ring-1 ring-zinc-200' : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900',
+  );
+
 function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   return (
-    <nav className="flex flex-col gap-5">
+    <nav aria-label="Main" className="flex flex-col gap-5">
       {NAV.map((g) => (
         <div key={g.section}>
-          <p className="mb-1 px-2.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">{g.section}</p>
-          <div className="flex flex-col gap-0.5">
+          <p className="eyebrow mb-1 px-2.5 text-zinc-400">{g.section}</p>
+          <ul className="flex flex-col gap-0.5">
             {g.items.map((it) => (
-              <NavLink
-                key={it.to}
-                to={it.to}
-                end={it.end}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  clsx(
-                    'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] font-medium transition',
-                    isActive ? 'bg-white text-zinc-900 shadow-card ring-1 ring-zinc-200' : 'text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900',
-                  )
-                }
-              >
-                <it.icon className="size-4 shrink-0 opacity-80" />
-                {it.label}
-              </NavLink>
+              <li key={it.to}>
+                <NavLink to={it.to} end={it.end} onClick={onNavigate} className={navClass}>
+                  {({ isActive }) => (
+                    <>
+                      <it.icon className={clsx('size-4 shrink-0', isActive ? 'text-brand-600' : 'opacity-70')} aria-hidden />
+                      {it.label}
+                    </>
+                  )}
+                </NavLink>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       ))}
     </nav>
   );
 }
 
-function Notifications() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const qc = useQueryClient();
-  const nav = useNavigate();
-  const q = useQuery({
-    queryKey: ['notifications'],
-    queryFn: async () => (await api.get<{ items: NotificationItem[]; unread: number }>('/notifications')).data,
-    refetchInterval: 60_000,
-  });
-  const readAll = useMutation({
-    mutationFn: () => api.post('/notifications/read-all'),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
-  });
-  useEffect(() => {
-    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, []);
-  const unread = q.data?.unread ?? 0;
-  return (
-    <div className="relative" ref={ref}>
-      <button onClick={() => setOpen(!open)} aria-label="Notifications" className="relative cursor-pointer rounded-lg p-2 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900">
-        <Bell className="size-[18px]" />
-        {unread > 0 && <span className="absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] leading-4 font-semibold text-white">{unread > 9 ? '9+' : unread}</span>}
-      </button>
-      {open && (
-        <div className="animate-fade-in absolute right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-pop">
-          <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
-            <p className="text-sm font-semibold">Notifications</p>
-            {unread > 0 && (
-              <button onClick={() => readAll.mutate()} className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">
-                Mark all read
-              </button>
-            )}
-          </div>
-          <div className="max-h-96 overflow-y-auto">
-            {!q.data?.items.length && <p className="px-4 py-8 text-center text-sm text-zinc-500">No notifications yet.</p>}
-            {q.data?.items.map((n) => (
-              <button
-                key={n._id}
-                onClick={() => {
-                  setOpen(false);
-                  if (!n.read) api.patch(`/notifications/${n._id}/read`).then(() => qc.invalidateQueries({ queryKey: ['notifications'] }));
-                  if (n.link) nav(n.link);
-                }}
-                className="flex w-full cursor-pointer gap-3 border-b border-zinc-50 px-4 py-3 text-left hover:bg-zinc-50"
-              >
-                <span className={clsx('mt-1.5 size-2 shrink-0 rounded-full', n.read ? 'bg-transparent' : 'bg-brand-500')} />
-                <span className="min-w-0">
-                  <span className="block text-[13px] font-medium text-zinc-900">{n.title}</span>
-                  {n.body && <span className="block text-xs text-zinc-500">{n.body}</span>}
-                  <span className="mt-0.5 block text-[11px] text-zinc-400">{timeAgo(n.createdAt)}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function AppShell({ children }: { children: ReactNode }) {
+function SidebarFooter({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const nav = useNavigate();
-  const loc = useLocation();
-  useEffect(() => setMobileOpen(false), [loc.pathname]);
-
-  const footer = (
+  return (
     <div className="mt-auto flex flex-col gap-0.5 border-t border-zinc-200/80 pt-3">
-      <NavLink to="/sources" className={({ isActive }) => clsx('flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] font-medium', isActive ? 'bg-white text-zinc-900 shadow-card ring-1 ring-zinc-200' : 'text-zinc-600 hover:bg-zinc-200/50')}>
-        <Plug className="size-4 opacity-80" /> Job sources
-      </NavLink>
-      <NavLink to="/settings" className={({ isActive }) => clsx('flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] font-medium', isActive ? 'bg-white text-zinc-900 shadow-card ring-1 ring-zinc-200' : 'text-zinc-600 hover:bg-zinc-200/50')}>
-        <Settings className="size-4 opacity-80" /> Settings
-      </NavLink>
+      {FOOTER_NAV.map((it) => (
+        <NavLink key={it.to} to={it.to} onClick={onNavigate} className={navClass}>
+          <it.icon className="size-4 opacity-70" aria-hidden /> {it.label}
+        </NavLink>
+      ))}
       <div className="mt-2 flex items-center gap-2.5 rounded-lg px-2.5 py-2">
-        <div className="flex size-7 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700">{user?.name?.[0]?.toUpperCase()}</div>
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-800" aria-hidden>
+          {user?.name?.[0]?.toUpperCase()}
+        </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13px] font-medium text-zinc-900">{user?.name}</p>
           <p className="truncate text-[11px] text-zinc-500">{user?.email}</p>
         </div>
         <button
+          type="button"
           aria-label="Log out"
           title="Log out"
           onClick={async () => {
@@ -185,57 +155,169 @@ export function AppShell({ children }: { children: ReactNode }) {
           }}
           className="cursor-pointer rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900"
         >
-          <LogOut className="size-4" />
+          <LogOut className="size-4" aria-hidden />
         </button>
       </div>
     </div>
   );
+}
+
+function Notifications() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const q = useQuery({
+    queryKey: ['notifications'],
+    queryFn: async () => (await api.get<{ items: NotificationItem[]; unread: number }>('/notifications')).data,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+  const readAll = useMutation({
+    mutationFn: () => api.post('/notifications/read-all'),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  const unread = q.data?.unread ?? 0;
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        ref={button}
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="relative cursor-pointer rounded-lg p-2 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+      >
+        <Bell className="size-[18px]" aria-hidden />
+        {unread > 0 && (
+          <span className="absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] leading-4 font-semibold text-white" aria-hidden>
+            {unread > 9 ? '9+' : unread}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div role="dialog" aria-label="Notifications" className="animate-fade-in absolute right-0 z-40 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-pop">
+          <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
+            <p className="text-sm font-semibold">Notifications</p>
+            {unread > 0 && (
+              <button type="button" onClick={() => readAll.mutate()} className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-brand-700 hover:underline">
+                <CheckCheck className="size-3.5" aria-hidden /> Mark all read
+              </button>
+            )}
+          </div>
+          <div className="max-h-96 overflow-y-auto">
+            {q.isError && <p className="px-4 py-6 text-center text-sm text-zinc-500">Notifications could not be loaded.</p>}
+            {q.data && !q.data.items.length && (
+              <div className="px-4 py-10 text-center">
+                <Bell className="mx-auto size-6 text-zinc-300" aria-hidden />
+                <p className="mt-2 text-sm text-zinc-500">You are all caught up.</p>
+                <p className="text-xs text-zinc-400">Finished searches, strong new matches and reminders appear here.</p>
+              </div>
+            )}
+            <ul>
+              {q.data?.items.map((n) => (
+                <li key={n._id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      if (!n.read) api.patch(`/notifications/${n._id}/read`).then(() => qc.invalidateQueries({ queryKey: ['notifications'] }));
+                      if (n.link) nav(n.link);
+                    }}
+                    className={clsx('flex w-full cursor-pointer gap-3 border-b border-zinc-50 px-4 py-3 text-left hover:bg-zinc-50', !n.read && 'bg-brand-50/30')}
+                  >
+                    <span className={clsx('mt-1.5 size-2 shrink-0 rounded-full', n.read ? 'bg-transparent' : 'bg-brand-500')} aria-hidden />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium text-zinc-900">
+                        {!n.read && <span className="sr-only">Unread: </span>}
+                        {n.title}
+                      </span>
+                      {n.body && <span className="block text-xs text-zinc-500">{n.body}</span>}
+                      <span className="mt-0.5 block text-[11px] text-zinc-400">{timeAgo(n.createdAt)}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const loc = useLocation();
+  const main = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1];
+    document.title = title ? `${title} · Internship Finder` : 'Internship Finder';
+  }, [loc.pathname]);
 
   return (
     <div className="min-h-screen">
+      <a href="#main" className="skip-link">Skip to content</a>
+
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col gap-6 border-r border-zinc-200/80 bg-zinc-100/60 px-3 py-4 lg:flex">
-        <Link to="/dashboard" className="px-2.5">
+        <Link to="/dashboard" className="rounded-lg px-2.5" aria-label="Internship Finder, dashboard">
           <Logo />
         </Link>
-        <div className="flex-1 overflow-y-auto">
+        <div className="-mx-1 flex-1 overflow-y-auto px-1">
           <NavItems />
         </div>
-        {footer}
+        <SidebarFooter />
       </aside>
 
-      {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="absolute inset-0 bg-zinc-950/30" onClick={() => setMobileOpen(false)} />
-          <aside className="animate-fade-in absolute inset-y-0 left-0 flex w-72 flex-col gap-6 overflow-y-auto bg-zinc-50 px-3 py-4 shadow-pop">
-            <div className="flex items-center justify-between px-2.5">
-              <Logo />
-              <button aria-label="Close menu" onClick={() => setMobileOpen(false)} className="cursor-pointer rounded-md p-1.5 hover:bg-zinc-200">
-                <X className="size-4" />
-              </button>
-            </div>
-            <NavItems onNavigate={() => setMobileOpen(false)} />
-            {footer}
-          </aside>
+      {/* Mobile navigation */}
+      <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} title="Menu" hideTitle>
+        <div className="flex min-h-full flex-col gap-6 bg-zinc-50 px-3 py-4">
+          <div className="px-2.5">
+            <Logo />
+          </div>
+          <NavItems onNavigate={() => setMobileOpen(false)} />
+          <SidebarFooter onNavigate={() => setMobileOpen(false)} />
         </div>
-      )}
+      </Drawer>
 
       <div className="lg:pl-60">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-zinc-200/80 bg-zinc-50/85 px-4 backdrop-blur sm:px-6">
-          <button aria-label="Open menu" onClick={() => setMobileOpen(true)} className="cursor-pointer rounded-md p-1.5 text-zinc-600 hover:bg-zinc-200 lg:hidden">
-            <Menu className="size-5" />
+          <button type="button" aria-label="Open menu" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)} className="-ml-1 cursor-pointer rounded-md p-1.5 text-zinc-600 hover:bg-zinc-200 lg:hidden">
+            <Menu className="size-5" aria-hidden />
           </button>
-          <Link to="/dashboard" className="lg:hidden">
+          <Link to="/dashboard" className="lg:hidden" aria-label="Internship Finder, dashboard">
             <Logo compact />
           </Link>
           <div className="flex-1" />
-          <Link to="/search" className="hidden h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-[13px] font-medium text-white shadow-card hover:bg-brand-700 sm:inline-flex">
-            <Search className="size-3.5" /> Search internships
-          </Link>
+          <LinkButton to="/search" size="sm" icon={<Search className="size-3.5" aria-hidden />} className="hidden sm:inline-flex">
+            Search internships
+          </LinkButton>
           <Notifications />
         </header>
-        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+        <main id="main" ref={main} tabIndex={-1} className="mx-auto max-w-6xl px-4 py-6 outline-none sm:px-6 sm:py-8">
+          {children}
+        </main>
       </div>
     </div>
   );

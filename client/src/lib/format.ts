@@ -97,3 +97,22 @@ export const ROLE_SUGGESTIONS = [
 export const SKILL_SUGGESTIONS = ['JavaScript', 'TypeScript', 'React', 'Node.js', 'Express', 'MongoDB', 'Python', 'Java', 'C++', 'HTML', 'CSS', 'SQL', 'Git', 'GitHub', 'AI/ML', 'Next.js', 'Docker', 'AWS', 'Figma'];
 
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'SGD', 'CHF', 'NOK', 'SEK', 'DKK', 'CAD', 'AUD'];
+
+/** Only http(s) links are ever rendered as links (never javascript:, data: or relative URLs from listings). */
+export function safeHref(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Days until a date (negative when past), or null. */
+export function daysUntil(d?: string | null): number | null {
+  if (!d) return null;
+  return Math.ceil((new Date(d).getTime() - Date.now()) / 86400e3);
+}
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;

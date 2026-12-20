@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
-import { Button, Card, Field, Input, Modal, PageHeader, SectionTitle, Toggle } from '../components/ui';
+import { Button, Card, Field, Input, Modal, PageHeader, PasswordInput, SectionTitle, Toggle } from '../components/ui';
 
 export default function Settings() {
   const { user, refresh, logout } = useAuth();
@@ -48,6 +48,7 @@ export default function Settings() {
       await logout();
       nav('/login');
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
   const deleteAccount = useMutation({
     mutationFn: () => api.delete('/account', { data: { password: del.password } }),
@@ -60,6 +61,7 @@ export default function Settings() {
     onError: (e) => toast.error(errorMessage(e)),
   });
   const pwError = pw.confirm && pw.confirm !== pw.newPassword ? 'Passwords do not match' : '';
+  const newPwOk = pw.newPassword.length >= 8 && /[A-Za-z]/.test(pw.newPassword) && /\d/.test(pw.newPassword);
 
   return (
     <div className="max-w-3xl">
@@ -81,11 +83,11 @@ export default function Settings() {
         <Card className="p-5">
           <SectionTitle title="Password" />
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Current password"><Input type="password" autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} /></Field>
-            <Field label="New password" hint="8+ characters, a letter and a number"><Input type="password" autoComplete="new-password" value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} /></Field>
-            <Field label="Confirm" error={pwError}><Input type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} /></Field>
+            <Field label="Current password"><PasswordInput autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} /></Field>
+            <Field label="New password" hint="8+ characters, a letter and a number" error={pw.newPassword && !newPwOk ? 'Use 8+ characters with a letter and a number' : undefined}><PasswordInput autoComplete="new-password" value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} /></Field>
+            <Field label="Confirm new password" error={pwError}><PasswordInput autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} /></Field>
           </div>
-          <div className="mt-4 flex justify-end"><Button loading={changePw.isPending} disabled={!pw.currentPassword || !pw.newPassword || !!pwError} onClick={() => changePw.mutate()}>Change password</Button></div>
+          <div className="mt-4 flex justify-end"><Button loading={changePw.isPending} disabled={!pw.currentPassword || !newPwOk || pw.confirm !== pw.newPassword} onClick={() => changePw.mutate()}>Change password</Button></div>
         </Card>
 
         <Card className="p-5">
@@ -106,7 +108,7 @@ export default function Settings() {
         </Card>
 
         <Card className="border-red-200 p-5">
-          <SectionTitle title="Delete account" description="Permanently deletes your account, CV, preferences, matches, applications and reports." />
+          <SectionTitle title="Delete account" description="Permanently deletes your account, CV, preferences, matches, saved internships, applications, imports, reports and notifications. This cannot be undone." />
           <Button variant="danger" onClick={() => setDel({ open: true, password: '' })}>Delete my account</Button>
         </Card>
       </div>
@@ -118,7 +120,7 @@ export default function Settings() {
         footer={<><Button variant="secondary" onClick={() => setDel({ open: false, password: '' })}>Cancel</Button><Button variant="danger" disabled={!del.password} loading={deleteAccount.isPending} onClick={() => deleteAccount.mutate()}>Delete permanently</Button></>}
       >
         <p className="mb-4 text-sm text-zinc-600">This cannot be undone. Enter your password to confirm.</p>
-        <Field label="Password"><Input type="password" autoComplete="current-password" value={del.password} onChange={(e) => setDel({ ...del, password: e.target.value })} /></Field>
+        <Field label="Password"><PasswordInput autoComplete="current-password" value={del.password} onChange={(e) => setDel({ ...del, password: e.target.value })} /></Field>
       </Modal>
     </div>
   );
