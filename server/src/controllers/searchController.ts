@@ -2,10 +2,10 @@ import type { Request, Response } from 'express';
 import { JobSource, SearchHistory } from '../models/index.js';
 import { currentUser } from '../middleware/auth.js';
 import pLimit from 'p-limit';
-import { notFound } from '../utils/errors.js';
+import { conflict, notFound } from '../utils/errors.js';
 import { http } from '../utils/http.js';
 import { sourceStatus, testSource, type TestResult } from '../services/sourceHealth.js';
-import { isSearchRunning, sourceCatalog, startSearch } from '../services/searchService.js';
+import { expireStaleSearches, hasRunningSearch, sourceCatalog, startSearch } from '../services/searchService.js';
 import { buildSearchQuery } from '../services/queryBuilder.js';
 import { loadMatchContext } from '../services/userContext.js';
 import { ADAPTERS } from '../integrations/sources/index.js';
@@ -59,15 +59,18 @@ export async function listSearches(req: Request, res: Response) {
   const u = currentUser(req);
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = 20;
-  const [items, total] = await Promise.all([
+  await expireStaleSearches(u.oid);
+  const [items, total, running] = await Promise.all([
     SearchHistory.find({ user: u.oid }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     SearchHistory.countDocuments({ user: u.oid }),
+    hasRunningSearch(u.oid),
   ]);
-  res.json({ items, total, page, pages: Math.ceil(total / limit), running: isSearchRunning(u.id) });
+  res.json({ items, total, page, pages: Math.ceil(total / limit), running });
 }
 
 export async function getSearch(req: Request, res: Response) {
   const u = currentUser(req);
+  await expireStaleSearches(u.oid);
   const s = await SearchHistory.findOne({ _id: req.params.id, user: u.oid }).lean();
   if (!s) throw notFound('Search not found');
   res.json({ search: s });
@@ -75,8 +78,12 @@ export async function getSearch(req: Request, res: Response) {
 
 export async function deleteSearch(req: Request, res: Response) {
   const u = currentUser(req);
-  const r = await SearchHistory.deleteOne({ _id: req.params.id, user: u.oid, status: { $ne: 'running' } });
-  if (!r.deletedCount) throw notFound('Search not found');
+  await expireStaleSearches(u.oid);
+  const r = await SearchHistory.deleteOne({ _id: req.params.id, user: u.oid, status: { $nin: ['running', 'queued'] } });
+  if (!r.deletedCount) {
+    if (await SearchHistory.exists({ _id: req.params.id, user: u.oid })) throw conflict('This search is still running. Delete it once it has finished.');
+    throw notFound('Search not found');
+  }
   res.json({ ok: true });
 }
 

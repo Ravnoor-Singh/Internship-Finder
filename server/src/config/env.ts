@@ -3,7 +3,8 @@ import path from 'node:path';
 import { z } from 'zod';
 
 const schema = z.object({
-  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  // On Vercel the runtime is always a deployed environment: default to production there.
+  NODE_ENV: z.enum(['development', 'production', 'test']).default(process.env.VERCEL ? 'production' : 'development'),
   PORT: z.coerce.number().int().positive().default(5000),
   CLIENT_URL: z.string().default('http://localhost:5173'),
   MONGODB_URI: z.string().optional().default(''),

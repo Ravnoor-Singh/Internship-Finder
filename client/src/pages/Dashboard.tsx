@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import type { Job } from '../lib/types';
 import { STATUS_LABEL, WORK_MODE_LABEL, formatDateTime, formatStipend } from '../lib/format';
 import { useAuth } from '../hooks/useAuth';
-import { Card, CompanyLogo, EmptyState, PageHeader, ScoreRing, SectionTitle, Skeleton } from '../components/ui';
+import { Card, CompanyLogo, EmptyState, ErrorState, PageHeader, ScoreRing, SectionTitle, Skeleton } from '../components/ui';
 
 interface DashboardData {
   totals: {
@@ -110,7 +110,9 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {q.isLoading ? (
+      {q.isError && !q.data ? (
+        <ErrorState title="Could not load your dashboard" error={q.error} onRetry={() => void q.refetch()} />
+      ) : q.isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-24" />)}</div>
       ) : q.data ? (
         <>

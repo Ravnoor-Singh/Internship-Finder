@@ -12,3 +12,4 @@ export * from './Notification.js';
 export * from './StoredFile.js';
 export * from './ApiCache.js';
 export * from './JobIdentity.js';
+export * from './RateLimit.js';

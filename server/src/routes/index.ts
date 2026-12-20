@@ -6,7 +6,7 @@ import { env } from '../config/env.js';
 import { runDueSearches, sendFollowUpReminders } from '../services/scheduler.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { authLimiter, searchLimiter } from '../middleware/security.js';
+import { authLimiter, loginAccountLimiter, searchLimiter } from '../middleware/security.js';
 import { resumeUpload } from '../middleware/upload.js';
 import * as auth from '../controllers/authController.js';
 import * as resume from '../controllers/resumeController.js';
@@ -50,12 +50,13 @@ api.use(requireDatabase);
 /* Auth (public) */
 const authR = Router();
 authR.post('/register', authLimiter, validate(s.registerSchema), auth.register);
-authR.post('/login', authLimiter, validate(s.loginSchema), auth.login);
+authR.post('/login', authLimiter, loginAccountLimiter, validate(s.loginSchema), auth.login);
 authR.post('/logout', auth.logout);
 authR.post('/forgot-password', authLimiter, validate(s.forgotSchema), auth.forgotPassword);
 authR.post('/reset-password', authLimiter, validate(s.resetSchema), auth.resetPassword);
 authR.get('/me', requireAuth, auth.me);
 authR.post('/logout-all', requireAuth, auth.logoutAll);
+
 api.use('/auth', authR);
 
 /* Everything below requires a session */

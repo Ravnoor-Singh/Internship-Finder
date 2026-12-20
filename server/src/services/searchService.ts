@@ -15,7 +15,43 @@ import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
 import { SOURCE_TIMEOUT_MS, coverageMissingCredentials, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
 
-const running = new Set<string>(); // userIds with a search in progress
+const running = new Set<string>(); // userIds with a search in progress in this instance
+
+/**
+ * A search runs inside one serverless function (limit 300 s). One still marked
+ * "running" after this long was cut off (time limit, crash, redeploy) and will
+ * never finish on its own.
+ */
+export const SEARCH_STALE_MS = 6 * 60_000;
+/** Sources not started by then are skipped, so the search can finish and score within the function limit. */
+export const SEARCH_DEADLINE_MS = 200_000;
+const INTERRUPTED = 'This search was interrupted before it finished (the server stopped it). Listings saved before that are kept; please run the search again.';
+
+/** Marks searches that were cut off as failed, so their pages stop waiting and they can be deleted. */
+export async function expireStaleSearches(userId?: Types.ObjectId, now = new Date()) {
+  const filter: Record<string, unknown> = { status: { $in: ['running', 'queued'] }, startedAt: { $lt: new Date(now.getTime() - SEARCH_STALE_MS) } };
+  if (userId) filter.user = userId;
+  await SearchHistory.updateMany(
+    filter,
+    {
+      $set: {
+        status: 'failed',
+        error: INTERRUPTED,
+        finishedAt: now,
+        'sources.$[s].status': 'error',
+        'sources.$[s].error': 'Not finished: the search was interrupted.',
+      },
+    },
+    { arrayFilters: [{ 's.status': { $in: ['pending', 'running'] } }] },
+  );
+}
+
+/** True while the user has a search in progress in any instance (stale ones are expired first). */
+export async function hasRunningSearch(userId: Types.ObjectId): Promise<boolean> {
+  if (running.has(String(userId))) return true;
+  await expireStaleSearches(userId);
+  return Boolean(await SearchHistory.exists({ user: userId, status: { $in: ['running', 'queued'] } }));
+}
 
 export interface StartSearchOptions {
   sources?: string[];
@@ -31,9 +67,6 @@ export function selectAdapters(selected: string[] | undefined): SourceAdapter[] 
   return ADAPTERS.filter((a) => !keys || keys.has(a.key));
 }
 
-export function isSearchRunning(userId: string) {
-  return running.has(userId);
-}
 
 /**
  * Creates a SearchHistory record and runs the search in the background so the
@@ -42,7 +75,8 @@ export function isSearchRunning(userId: string) {
  */
 export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptions = {}, ctx: SourceContext = { http }) {
   const id = String(userId);
-  if (running.has(id)) throw conflict('A search is already running. Please wait for it to finish.');
+  // Checked in the database too: another serverless instance may be running this user's search.
+  if (await hasRunningSearch(userId)) throw conflict('A search is already running. Please wait for it to finish.');
   const { profile, prefs, raw } = await loadMatchContext(userId);
   const roles = opts.roles?.length ? opts.roles : prefs.roles;
   if (!roles.length && !profile.skills.length) {
@@ -116,16 +150,26 @@ async function runSearch(
   const runnable = adapters.filter((a) => a.mode !== 'external' && !missingCredentials(a).length && a.search);
   const jobIds = new Set<string>();
   let fetched = 0;
+  const deadline = startedAt.getTime() + SEARCH_DEADLINE_MS;
 
   await Promise.all(
     runnable.map((adapter) =>
       limit(async () => {
         const started = Date.now();
+        const remaining = deadline - started;
+        if (remaining < 5_000) {
+          // Out of time: finish with what the other sources found instead of being cut off mid-way.
+          await SearchHistory.updateOne(
+            { _id: historyId, 'sources.key': adapter.key },
+            { $set: { 'sources.$.status': 'error', 'sources.$.error': 'Not searched: the search ran out of time. Try again with fewer sources.' } },
+          );
+          return;
+        }
         await SearchHistory.updateOne({ _id: historyId, 'sources.key': adapter.key }, { $set: { 'sources.$.status': 'running' } });
         let coverage: SearchCoverage | undefined;
         const sourceCtx: SourceContext = { ...ctx, report: (c) => (coverage = c) };
         try {
-          const results = await withTimeout(adapter.search!(query, sourceCtx), SOURCE_TIMEOUT_MS, `${adapter.name} timed out`);
+          const results = await withTimeout(adapter.search!(query, sourceCtx), Math.min(SOURCE_TIMEOUT_MS, remaining), `${adapter.name} timed out`);
           let stored = 0;
           for (const raw of results) {
             try {

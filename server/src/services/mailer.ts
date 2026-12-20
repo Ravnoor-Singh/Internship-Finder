@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import { env, isTest } from '../config/env.js';
+import { env, isProd, isTest } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 
 let transport: ReturnType<typeof nodemailer.createTransport> | null = null;
@@ -8,10 +8,15 @@ export function mailConfigured() {
   return Boolean(env.SMTP_HOST);
 }
 
-/** Sends an email when SMTP is configured; otherwise logs it to the server console (development). */
+/**
+ * Sends an email when SMTP is configured. Without SMTP, development prints the
+ * message to the console; production never logs it, because messages such as
+ * password resets carry secret links and personal addresses.
+ */
 export async function sendMail(to: string, subject: string, text: string): Promise<boolean> {
   if (!mailConfigured()) {
-    if (!isTest) logger.info(`[email not configured] To: ${to}\nSubject: ${subject}\n${text}`);
+    if (isProd) logger.warn(`Email not sent (SMTP is not configured): "${subject}"`);
+    else if (!isTest) logger.info(`[email not configured] To: ${to}\nSubject: ${subject}\n${text}`);
     return false;
   }
   transport ??= nodemailer.createTransport({

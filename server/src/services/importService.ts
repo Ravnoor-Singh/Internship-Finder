@@ -1,4 +1,4 @@
-import { USER_AGENT, assertPublicUrl, robotsAllows, safeFetch } from '../utils/http.js';
+import { USER_AGENT, assertPublicUrl, pinnedFetch, robotsAllows, safeFetch } from '../utils/http.js';
 import { AppError } from '../utils/errors.js';
 import { htmlToText, decodeEntities } from '../utils/text.js';
 import { countryFromCode, parseLocation } from '../utils/geo.js';
@@ -68,9 +68,9 @@ export interface ImportPreview extends RawJob {
   extractedFrom: 'json-ld' | 'meta';
 }
 
-export async function extractFromUrl(rawUrl: string, fetchImpl: typeof fetch = fetch): Promise<ImportPreview> {
+export async function extractFromUrl(rawUrl: string, fetchImpl: typeof fetch = pinnedFetch): Promise<ImportPreview> {
   const url = await assertPublicUrl(rawUrl);
-  if (!(await robotsAllows(url.toString()))) {
+  if (!(await robotsAllows(url.toString(), fetchImpl))) {
     throw new AppError(422, "This website does not allow automated reading (robots.txt). Please enter the details manually.", 'ROBOTS_DISALLOWED');
   }
   let res: Response;

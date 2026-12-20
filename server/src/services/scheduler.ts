@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import { Application, UserPreferences } from '../models/index.js';
 import { logger } from '../utils/logger.js';
-import { isSearchRunning, startSearch } from './searchService.js';
+import { expireStaleSearches, startSearch } from './searchService.js';
 import { notify } from './notificationService.js';
 
 /** Next run time for a daily/weekly schedule (server local time). */
@@ -20,14 +20,16 @@ export function computeNextRun(s: { frequency: 'daily' | 'weekly'; hour: number;
 }
 
 export async function runDueSearches(now = new Date()) {
-  const due = await UserPreferences.find({ 'schedule.enabled': true, 'schedule.nextRunAt': { $lte: now } }).limit(20);
+  await expireStaleSearches(undefined, now);
+  // Oldest first, so no user is starved when more than 20 are due at once.
+  const due = await UserPreferences.find({ 'schedule.enabled': true, 'schedule.nextRunAt': { $lte: now } }).sort({ 'schedule.nextRunAt': 1 }).limit(20);
   for (const p of due) {
     const s = p.schedule!;
     p.set('schedule.lastRunAt', now);
     p.set('schedule.nextRunAt', computeNextRun({ frequency: s.frequency as 'daily' | 'weekly', hour: s.hour, dayOfWeek: s.dayOfWeek }, now));
     await p.save();
-    if (isSearchRunning(String(p.user))) continue;
     try {
+      // startSearch refuses (conflict) when this user already has a search running.
       await startSearch(p.user, { trigger: 'scheduled' });
       logger.info(`Scheduled search started for user ${p.user}`);
     } catch (err) {

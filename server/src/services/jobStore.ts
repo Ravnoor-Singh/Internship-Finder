@@ -76,14 +76,24 @@ function hostOf(url: string): string {
   }
 }
 
-/** Finds an existing job that is the same posting (same URL, same source id, or same company+title with similar text). */
+/**
+ * A manual import is private to the user who typed it: only jobs that a
+ * provider (not just the manual-import form) delivered are shared.
+ */
+export const SHARED_JOB = { $or: [{ manualImport: { $ne: true } }, { sources: { $elemMatch: { source: { $ne: 'manual' } } } }] };
+
+export function isPrivateImport(job: { manualImport?: boolean | null; sources?: { source: string }[] | null }): boolean {
+  return Boolean(job.manualImport) && (job.sources ?? []).every((s) => s.source === 'manual');
+}
+
+/** Finds an existing shared job that is the same posting (same URL, same source id, or same company+title with similar text). */
 export async function findDuplicate(n: Normalised): Promise<JobDoc | null> {
   // $elemMatch: source and id must match in the same entry of `sources`, not in two different ones.
-  const byId = await Job.findOne({ sources: { $elemMatch: { source: n.sourceRef.source, externalId: n.sourceRef.externalId } } });
+  const byId = await Job.findOne({ sources: { $elemMatch: { source: n.sourceRef.source, externalId: n.sourceRef.externalId } }, ...SHARED_JOB });
   if (byId) return byId;
-  const byUrl = await Job.findOne({ canonicalUrl: n.canonicalUrl });
+  const byUrl = await Job.findOne({ canonicalUrl: n.canonicalUrl, ...SHARED_JOB });
   if (byUrl) return byUrl;
-  const candidates = await Job.find({ fingerprint: n.fingerprint }).limit(10);
+  const candidates = await Job.find({ fingerprint: n.fingerprint, ...SHARED_JOB }).limit(10);
   for (const c of candidates) if (sameCompanyTitleIsSamePosting(c, n)) return c;
   return null;
 }
@@ -200,6 +210,12 @@ async function jobForKeys(keys: string[]): Promise<{ job?: JobDoc; busy: boolean
   let busy = false;
   for (const claim of claims) {
     const job = await Job.findById(claim.job);
+    if (job && isPrivateImport(job)) {
+      // Older versions shared manual imports through identity keys. Such a job stays with its
+      // importer; the key is released so a provider's listing becomes its own shared job.
+      await JobIdentity.deleteOne({ _id: claim._id, job: claim.job });
+      continue;
+    }
     if (job) {
       if (claim.state === 'pending') await JobIdentity.updateOne({ _id: claim._id, job: claim.job }, { $set: { state: 'bound' } });
       return { job, busy: false };
@@ -336,6 +352,53 @@ function applyListing(existing: JobDoc, n: ReturnType<typeof normaliseRaw>) {
     existing.experienceLevel = 'internship';
   }
   existing.lastSeenAt = now;
+}
+
+/**
+ * Stores a job a user entered through the manual-import form. It is private to
+ * that user: it never merges into the shared catalogue (where other users would
+ * see the typed title, description or stipend), and providers' listings never
+ * merge into it. Importing the same link again updates the user's own copy.
+ */
+export async function savePrivateImport(raw: RawJob, userId: Types.ObjectId): Promise<UpsertResult | null> {
+  if (!raw.title?.trim() || !raw.company?.trim()) return null;
+  const problem = listingUrlProblem(raw.applyUrl);
+  if (problem) throw Object.assign(new Error(problem), { statusCode: 400 });
+  const n = normaliseRaw(raw, 'manual', 'Manual import');
+  const { sourceRef, ...fields } = n;
+  const now = new Date();
+  const existing = await Job.findOne({ importedBy: userId, manualImport: true, canonicalUrl: n.canonicalUrl, 'sources.source': 'manual' });
+  if (existing && isPrivateImport(existing)) {
+    existing.set({ ...fields, lastSeenAt: now });
+    existing.set('sources', [{ ...sourceRef, firstSeenAt: existing.sources[0]?.firstSeenAt ?? now, lastSeenAt: now }]);
+    await existing.save();
+    return { job: existing, created: false };
+  }
+  const job = await Job.create({
+    ...fields,
+    primarySource: 'manual',
+    sources: [{ ...sourceRef, firstSeenAt: now, lastSeenAt: now }],
+    manualImport: true,
+    importedBy: userId,
+    lastSeenAt: now,
+  });
+  return { job, created: true };
+}
+
+/**
+ * Account deletion: removes the user's private imports (text they typed) that
+ * nobody else uses; any other job they imported simply forgets who imported it.
+ */
+export async function removeImportsOf(userId: Types.ObjectId, isUsedByOthers: (jobId: Types.ObjectId) => Promise<boolean>) {
+  const jobs = await Job.find({ importedBy: userId }).select('_id manualImport sources').lean();
+  for (const j of jobs) {
+    if (isPrivateImport(j) && !(await isUsedByOthers(j._id))) {
+      await Job.deleteOne({ _id: j._id });
+      await JobIdentity.deleteMany({ job: j._id });
+    } else {
+      await Job.updateOne({ _id: j._id }, { $unset: { importedBy: 1 } });
+    }
+  }
 }
 
 export function companySearchRegex(s: string): RegExp {

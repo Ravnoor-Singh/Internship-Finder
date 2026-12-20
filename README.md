@@ -401,10 +401,10 @@ The repo is ready for Vercel: `vercel.json` builds both apps, serves `client/dis
 How the app adapts to serverless hosting:
 
 - **Files:** uploaded CVs and generated reports are stored in MongoDB (`storedfiles` collection), not on disk. Files saved on disk by older local versions are still read.
-- **Searches** run after the response is sent, kept alive with Vercel's `waitUntil` (function limit: 300 s; a full search takes about 10–20 s).
+- **Searches** run after the response is sent, kept alive with Vercel's `waitUntil` (function limit: 300 s; a full search takes about 10–20 s). A search has a 200 s budget: sources not started by then are reported as "ran out of time" so the search still finishes and scores what it found. A search the platform cut off anyway (crash, redeploy) is marked failed after 6 minutes, so its page stops waiting and it can be deleted. Whether a search is running is checked in MongoDB, so two instances cannot run one user's searches at once.
 - **Scheduled searches** run from Vercel Cron once a day (06:00 UTC, the Hobby plan's limit) through `/api/cron/scheduled-searches`. Due schedules run on the next daily tick.
 - **Upload limit** is 4 MB on Vercel, because Vercel rejects request bodies over 4.5 MB.
-- **Shared state lives in MongoDB:** SerpApi answers are cached there (so a new instance does not pay again), identical SerpApi requests from different instances are coordinated through a lease, and duplicate jobs are prevented with unique identity keys. Rate limits and small HTTP caches are per instance, so those limits are approximate.
+- **Shared state lives in MongoDB:** SerpApi answers are cached there (so a new instance does not pay again), identical SerpApi requests from different instances are coordinated through a lease, and duplicate jobs are prevented with unique identity keys. The security-relevant rate limits (login, register, password reset, account changes, searches) are counted in MongoDB (`ratelimits`, removed automatically when their window ends), so they hold across instances; the general API limit and small HTTP caches are per instance.
 - **Database connection:** each instance connects on its first request and re-connects automatically if the connection later drops (an instance paused and resumed, or an idle connection closed by Atlas).
 
 ### Any Node host
@@ -422,10 +422,13 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 - Passwords are hashed with bcrypt (cost 12). Login takes the same time whether or not the email exists, and the password-reset reply never reveals whether an account exists.
 - Sessions are JWTs (HS256) in HTTP-only, `SameSite=Lax` cookies. Changing or resetting a password, or "log out everywhere", invalidates all existing sessions.
 - Every input is validated with Zod. Request bodies are scrubbed of `$` and dotted keys to block MongoDB operator injection.
-- Rate limits apply per area: the API overall, login and register, and searches.
-- Uploads are limited by size and type, checked by file signature, stored under random names in a private folder, and never served statically.
-- Helmet security headers and a CORS allow-list are in place.
-- URLs that users supply (manual import, link checks) may only reach public `http`/`https` hosts. Every redirect hop is re-checked, and private, reserved, link-local, cloud-metadata and IPv4-in-IPv6 addresses are blocked. `robots.txt` is respected.
+- Rate limits apply per area: the API overall, login and register, and searches. Login is also limited per account (10 failed attempts in 15 minutes), whatever the IP address.
+- Requests that change data must come from the app's own origin (or carry no `Origin`, like API clients): a CSRF defence on top of the `SameSite=Lax` cookie.
+- Password-reset links are only printed to the console by a local development server without SMTP. In production they are never logged; configure `SMTP_*` so users receive them.
+- Uploads are limited by size and type, checked by file signature, stored under random names in private storage, and never served statically. A DOCX is inspected before parsing (entry count, a Word document inside, and every part actually unpacked with a 40 MB cap, so "zip bombs" are refused); PDFs are limited to 30 pages.
+- Helmet security headers and a CORS allow-list are in place for the API. On Vercel, `vercel.json` adds a Content Security Policy, `X-Frame-Options: DENY`, HSTS and related headers to the app's pages too.
+- Manually imported jobs are private to the user who imported them: they never merge into the shared listings other users see, and they are deleted with the account.
+- URLs that users supply (manual import, link checks) may only reach public `http`/`https` hosts on ports 80, 443, 8080 or 8443. Every redirect hop is re-checked, and private, reserved, link-local, cloud-metadata and IPv4-in-IPv6 addresses are blocked. The connection is pinned to the checked addresses (the check runs inside the socket's DNS lookup), which closes DNS rebinding. Responses are read up to 3 MB after decompression. `robots.txt` is respected.
 - Listing links from providers are only stored when they are normal public `http`/`https` pages: no `javascript:` or `data:` links, embedded credentials, local or private hosts, or search-result pages. Pure tracking parameters (`utm_*`, `gclid`...) are removed.
 - API keys stay on the server and are never sent to the browser or written to logs; cached SerpApi answers never contain the key. Only fixed role and skill phrases are sent to job providers, never CV text or personal details.
 - The cron endpoint checks `CRON_SECRET` with a constant-time comparison.
@@ -446,6 +449,7 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 - **Remotive listings are delayed by 24 hours** by Remotive itself.
 - **Link verification runs on demand**, from the job details page, not on a schedule. Many sites block automated checks, and those links stay "unverified".
 - **CV analysis is heuristic** without `AI_API_KEY`. Always review the extracted profile on the CV Analysis page.
-- **Scheduled searches use server local time** and are checked every 10 minutes.
+- **Scheduled searches use the server's clock** (UTC on Vercel) and are checked every 10 minutes on a long-running server; on Vercel they run on the next daily cron tick (06:00 UTC).
 - **Manual import** only reads pages whose `robots.txt` allows it. Fields it can't find are left empty for you to fill in.
-- **The DNS check and the fetch are two separate lookups**, so a hostile domain could in theory change its DNS answer in between ("DNS rebinding"). Closing that fully would need the connection pinned to the checked address.
+- **Password-reset emails need SMTP.** Without `SMTP_HOST` the app cannot send reset links in production (they are deliberately not logged).
+- **MongoDB Atlas network access.** Vercel functions have no fixed outgoing IPs, so Atlas must allow `0.0.0.0/0`. Keep the database user least-privileged (`readWrite` on this database only), use a long random password, and rotate it if it might have leaked.

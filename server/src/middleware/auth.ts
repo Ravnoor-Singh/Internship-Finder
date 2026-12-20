@@ -35,12 +35,14 @@ export function signToken(userId: string, tokenVersion: number): string {
   });
 }
 
+/** The cookie lives exactly as long as the token inside it (JWT_EXPIRES_IN). */
 export function setAuthCookie(res: Response, token: string) {
+  const exp = (jwt.decode(token) as { exp?: number } | null)?.exp;
   res.cookie(AUTH_COOKIE, token, {
     httpOnly: true,
     secure: isProd,
     sameSite: 'lax',
-    maxAge: 7 * 24 * 3600 * 1000,
+    ...(exp ? { expires: new Date(exp * 1000) } : { maxAge: 7 * 24 * 3600 * 1000 }),
     path: '/',
   });
 }

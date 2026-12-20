@@ -4,7 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, FileDown, Filter, Search, SearchX, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Match, Preferences } from '../lib/types';
-import { Button, ChoiceChips, EmptyState, Field, Input, Modal, PageHeader, Select, Tabs, Toggle } from '../components/ui';
+import { Button, ChoiceChips, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Select, Tabs, Toggle } from '../components/ui';
 import { JobCard, JobCardSkeleton } from '../components/JobCard';
 import { useJobActions } from '../hooks/useJobActions';
 
@@ -156,7 +156,7 @@ export default function Results() {
     <div>
       <PageHeader
         title="Internships"
-        description={d ? `${d.total} ${view === 'relevant' ? 'relevant' : view === 'excluded' ? 'excluded' : ''} opportunities${get('search') ? ' from the selected search' : ''}` : 'Loading…'}
+        description={d ? `${d.total} ${view === 'relevant' ? 'relevant' : view === 'excluded' ? 'excluded' : ''} opportunities${get('search') ? ' from the selected search' : ''}` : matches.isError ? 'Results could not be loaded' : 'Loading…'}
         actions={
           <>
             <Link to="/reports" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 text-sm font-medium text-zinc-800 shadow-card hover:bg-zinc-50">
@@ -196,7 +196,8 @@ export default function Results() {
         </aside>
         <div className="min-w-0 space-y-3">
           {matches.isLoading && Array.from({ length: 4 }, (_, i) => <JobCardSkeleton key={i} />)}
-          {d && !d.items.length && (
+          {matches.isError && <ErrorState title="Could not load internships" error={matches.error} onRetry={() => void matches.refetch()} compact={Boolean(d)} />}
+          {d && !matches.isError && !d.items.length && (
             <EmptyState
               icon={<SearchX className="size-6" />}
               title={activeCount ? 'No internships match these filters' : view === 'excluded' ? 'Nothing excluded' : 'No internships yet'}

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
-import { env } from '../config/env.js';
+import { env, isProd } from '../config/env.js';
+import { runInBackground } from '../utils/background.js';
 import {
   Application,
   JobMatch,
@@ -17,6 +18,7 @@ import { clearAuthCookie, currentUser, setAuthCookie, signToken } from '../middl
 import { badRequest, conflict, unauthorized } from '../utils/errors.js';
 import { sendMail } from '../services/mailer.js';
 import { deleteAllFilesOfUser, deleteFile } from '../services/fileStore.js';
+import { removeImportsOf } from '../services/jobStore.js';
 import { logger } from '../utils/logger.js';
 
 const BCRYPT_ROUNDS = 12;
@@ -90,12 +92,18 @@ export async function forgotPassword(req: Request, res: Response) {
     user.resetPasswordExpires = new Date(Date.now() + 30 * 60 * 1000);
     await user.save();
     const link = `${env.CLIENT_URL}/reset-password?token=${token}`;
-    const sent = await sendMail(
-      user.email,
-      'Reset your Internship Finder password',
-      `Hi ${user.name},\n\nUse this link to set a new password. It expires in 30 minutes:\n${link}\n\nIf you did not ask for this, you can ignore this email.`,
+    // Sent after the response, so a known email does not answer more slowly than an unknown one.
+    runInBackground(
+      sendMail(
+        user.email,
+        'Reset your Internship Finder password',
+        `Hi ${user.name},\n\nUse this link to set a new password. It expires in 30 minutes:\n${link}\n\nIf you did not ask for this, you can ignore this email.`,
+      ).then((sent) => {
+        // The link is a live credential: only a local development server may print it.
+        if (!sent && !isProd) logger.info(`Password reset link for ${user.email}: ${link}`);
+      }),
+      'Password reset email',
     );
-    if (!sent) logger.info(`Password reset link for ${user.email}: ${link}`);
   }
   // Same response whether or not the email exists.
   res.json({ ok: true, message: 'If an account exists for that email, a reset link has been sent.' });
@@ -151,6 +159,13 @@ export async function deleteAccount(req: Request, res: Response) {
   const reports = await PDFReport.find({ user: u.oid }).select('+storedName').lean();
   for (const r of reports) await deleteFile('report', r.storedName);
   await deleteAllFilesOfUser(u.oid);
+  await removeImportsOf(u.oid, async (job) =>
+    Boolean(
+      (await JobMatch.exists({ job, user: { $ne: u.oid } })) ||
+        (await SavedJob.exists({ job, user: { $ne: u.oid } })) ||
+        (await Application.exists({ job, user: { $ne: u.oid } })),
+    ),
+  );
 
   await Promise.all([
     Resume.deleteMany({ user: u.oid }),

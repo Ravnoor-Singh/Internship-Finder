@@ -56,7 +56,7 @@ const jobSchema = new Schema(
     sources: { type: [sourceRefSchema], default: [] },
     primarySource: { type: String, index: true },
     manualImport: { type: Boolean, default: false },
-    importedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    importedBy: { type: Schema.Types.ObjectId, ref: 'User', index: { sparse: true } },
     verification: {
       status: { type: String, enum: VERIFICATION_STATUSES, default: 'unverified', index: true },
       lastCheckedAt: Date,

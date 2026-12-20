@@ -1,5 +1,9 @@
 import net from 'node:net';
 import dns from 'node:dns/promises';
+import httpModule from 'node:http';
+import httpsModule from 'node:https';
+import zlib from 'node:zlib';
+import type { LookupFunction } from 'node:net';
 import robotsParser from 'robots-parser';
 import { AppError } from './errors.js';
 
@@ -219,6 +223,9 @@ export function isPrivateIp(ip: string): boolean {
   return BLOCKED_V6.check(ip.split('%')[0], 'ipv6');
 }
 
+/** Ports a public job page may use. Anything else (SSH, databases, admin panels) is refused. */
+const ALLOWED_PORTS = new Set(['', '80', '443', '8080', '8443']);
+
 /** Blocks SSRF: only public http(s) hosts may be fetched on a user's behalf. */
 export async function assertPublicUrl(raw: string): Promise<URL> {
   let u: URL;
@@ -230,20 +237,105 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
   if (!['http:', 'https:'].includes(u.protocol)) throw new AppError(400, 'Only http and https links are allowed', 'BAD_URL');
   if (u.username || u.password) throw new AppError(400, 'Links with credentials are not allowed', 'BAD_URL');
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new AppError(400, 'Private addresses are not allowed', 'BAD_URL');
   }
   const addrs = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
   if (!addrs.length) throw new AppError(400, 'Could not resolve that website', 'BAD_URL');
   if (addrs.some(isPrivateIp)) throw new AppError(400, 'Private addresses are not allowed', 'BAD_URL');
+  if (!ALLOWED_PORTS.has(u.port)) throw new AppError(400, 'Links on unusual ports are not allowed', 'BAD_URL');
   return u;
 }
 
 /**
- * fetch() for user-supplied URLs: follows redirects manually and re-checks
- * every hop, so a public link cannot redirect us into a private network.
+ * DNS lookup for outgoing connections to user-supplied hosts. The addresses
+ * are checked at the moment the socket connects, and the socket connects to
+ * exactly those addresses, so a domain cannot pass assertPublicUrl and then
+ * re-resolve to a private address (DNS rebinding).
  */
-export async function safeFetch(rawUrl: string, init: RequestInit = {}, fetchImpl: typeof fetch = fetch, maxRedirects = 5): Promise<Response> {
+export const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
+  dns
+    .lookup(hostname, { all: true, family: (options as { family?: number }).family ?? 0 })
+    .then((addrs) => {
+      if (!addrs.length) throw Object.assign(new Error(`Could not resolve ${hostname}`), { code: 'ENOTFOUND' });
+      if (addrs.some((a) => isPrivateIp(a.address))) throw Object.assign(new Error('Private addresses are not allowed'), { code: 'EPRIVATE' });
+      if ((options as { all?: boolean }).all) (callback as unknown as (e: null, a: { address: string; family: number }[]) => void)(null, addrs);
+      else callback(null, addrs[0].address, addrs[0].family);
+    })
+    .catch((err: NodeJS.ErrnoException) => callback(err, '', 0));
+};
+
+/** Largest response body read from a user-supplied URL (after decompression). */
+export const MAX_FETCH_BYTES = 3 * 1024 * 1024;
+const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
+
+/**
+ * A minimal fetch() for user-supplied URLs: connects only to the addresses
+ * checked by publicOnlyLookup, never follows redirects itself (safeFetch
+ * re-checks each hop), and stops reading after MAX_FETCH_BYTES so a huge or
+ * compressed ("zip bomb") page cannot exhaust memory.
+ */
+export async function pinnedFetch(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  const lib = url.protocol === 'https:' ? httpsModule : httpModule;
+  const headers: Record<string, string> = { 'Accept-Encoding': 'gzip, deflate, br' };
+  new Headers(init.headers).forEach((v, k) => (headers[k] = v));
+  return new Promise<Response>((resolve, reject) => {
+    const req = lib.request(
+      url,
+      { method: init.method ?? 'GET', headers, lookup: publicOnlyLookup, agent: false, signal: init.signal ?? undefined },
+      (res) => {
+        const encoding = String(res.headers['content-encoding'] ?? '').toLowerCase();
+        const opts = { maxOutputLength: MAX_FETCH_BYTES };
+        const stream =
+          encoding === 'gzip' || encoding === 'x-gzip'
+            ? res.pipe(zlib.createGunzip(opts))
+            : encoding === 'deflate'
+              ? res.pipe(zlib.createInflate(opts))
+              : encoding === 'br'
+                ? res.pipe(zlib.createBrotliDecompress(opts))
+                : res;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          const out = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v === undefined || k === 'content-encoding' || k === 'content-length') continue;
+            for (const one of Array.isArray(v) ? v : [v]) out.append(k, one);
+          }
+          const status = res.statusCode && res.statusCode >= 200 && res.statusCode <= 599 ? res.statusCode : 502;
+          resolve(new Response(NULL_BODY_STATUS.has(status) ? null : Buffer.concat(chunks), { status, headers: out }));
+        };
+        stream.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size > MAX_FETCH_BYTES) {
+            // Keep what fits; the rest of a page is never needed.
+            chunks.push(c.subarray(0, c.length - (size - MAX_FETCH_BYTES)));
+            finish();
+            res.destroy();
+            return;
+          }
+          chunks.push(c);
+        });
+        stream.on('end', finish);
+        stream.on('error', (err) => (chunks.length ? finish() : reject(err)));
+      },
+    );
+    req.on('error', reject);
+    if (init.body !== undefined && init.body !== null) req.write(init.body as string);
+    req.end();
+  });
+}
+
+/**
+ * fetch() for user-supplied URLs: follows redirects manually and re-checks
+ * every hop, so a public link cannot redirect us into a private network. The
+ * default transport also pins each connection to the checked addresses.
+ */
+export async function safeFetch(rawUrl: string, init: RequestInit = {}, fetchImpl: typeof fetch = pinnedFetch, maxRedirects = 5): Promise<Response> {
   let current = (await assertPublicUrl(rawUrl)).toString();
   for (let i = 0; i <= maxRedirects; i++) {
     const res = await fetchImpl(current, { ...init, redirect: 'manual' });
@@ -260,7 +352,7 @@ export async function safeFetch(rawUrl: string, init: RequestInit = {}, fetchImp
 const robotsCache = new Map<string, { at: number; robots: ReturnType<typeof robotsParser> | null }>();
 
 /** Returns true when robots.txt allows our user agent to fetch the URL (or has no robots.txt). */
-export async function robotsAllows(rawUrl: string): Promise<boolean> {
+export async function robotsAllows(rawUrl: string, fetchImpl: typeof fetch = pinnedFetch): Promise<boolean> {
   const u = new URL(rawUrl);
   const robotsUrl = `${u.protocol}//${u.host}/robots.txt`;
   let entry = robotsCache.get(robotsUrl);
@@ -268,10 +360,7 @@ export async function robotsAllows(rawUrl: string): Promise<boolean> {
     let robots: ReturnType<typeof robotsParser> | null = null;
     try {
       // safeFetch re-checks every redirect hop, so robots.txt cannot bounce us into a private network.
-      const res = await safeFetch(robotsUrl, {
-        headers: { 'User-Agent': USER_AGENT },
-        signal: AbortSignal.timeout(8000),
-      });
+      const res = await safeFetch(robotsUrl, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(8000) }, fetchImpl);
       if (res.ok) robots = robotsParser(robotsUrl, await res.text());
       else if (res.status === 401 || res.status === 403) robots = robotsParser(robotsUrl, 'User-agent: *\nDisallow: /');
     } catch {

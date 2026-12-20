@@ -1,5 +1,5 @@
 import { Job, type JobDoc } from '../models/index.js';
-import { USER_AGENT, assertPublicUrl, robotsAllows, safeFetch } from '../utils/http.js';
+import { USER_AGENT, assertPublicUrl, pinnedFetch, robotsAllows, safeFetch } from '../utils/http.js';
 
 const EXPIRED_TEXT =
   /(no longer (accepting applications|available|open|active)|job (has )?(expired|closed)|position (has been )?(filled|closed)|this (job|posting|position|listing) (is )?(no longer|has (been )?(closed|expired|removed))|vacancy (has )?closed|applications? (are |is )?closed)/i;
@@ -14,13 +14,13 @@ export interface VerifyOutcome {
  * Checks a job's application link politely (robots.txt respected, one request,
  * short timeout). Temporary failures never mark a job as expired.
  */
-export async function checkUrl(url: string, previousFailCount = 0, fetchImpl: typeof fetch = fetch): Promise<VerifyOutcome & { failCount: number }> {
+export async function checkUrl(url: string, previousFailCount = 0, fetchImpl: typeof fetch = pinnedFetch): Promise<VerifyOutcome & { failCount: number }> {
   try {
     await assertPublicUrl(url);
   } catch {
     return { status: 'unverified', note: 'Link is not a public web address.', failCount: previousFailCount };
   }
-  if (!(await robotsAllows(url))) {
+  if (!(await robotsAllows(url, fetchImpl))) {
     return { status: 'unverified', note: "The site's robots.txt does not allow automated checks.", failCount: previousFailCount };
   }
   let res: Response;

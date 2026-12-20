@@ -2,7 +2,7 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './hooks/useAuth';
 import { AppShell } from './components/layout/AppShell';
-import { Spinner } from './components/ui';
+import { ErrorState, Spinner } from './components/ui';
 
 const Landing = lazy(() => import('./pages/Landing'));
 const Login = lazy(() => import('./pages/auth/Login'));
@@ -34,10 +34,21 @@ function FullPageSpinner() {
   );
 }
 
+function SessionCheckFailed() {
+  const { error, retry } = useAuth();
+  return (
+    <div className="mx-auto max-w-lg px-4 py-24">
+      <ErrorState title="Could not reach Internship Finder" error={error} onRetry={retry} />
+    </div>
+  );
+}
+
 function Protected({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, error } = useAuth();
   const loc = useLocation();
   if (loading) return <FullPageSpinner />;
+  // Server or network down: say so, instead of pretending the user is logged out.
+  if (error) return <SessionCheckFailed />;
   if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   return <AppShell>{children}</AppShell>;
 }

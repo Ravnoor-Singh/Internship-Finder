@@ -1,7 +1,8 @@
 import { forwardRef, useEffect, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
-import { Loader2, X } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCw, X } from 'lucide-react';
+import { errorMessage } from '../../lib/api';
 import { scoreTone } from '../../lib/format';
 
 /* ---------- Button ---------- */
@@ -212,6 +213,24 @@ export function EmptyState({ icon, title, description, action }: { icon: ReactNo
       <h3 className="text-[15px] font-semibold text-zinc-900">{title}</h3>
       {description && <p className="mt-1 max-w-md text-sm text-zinc-500">{description}</p>}
       {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+/** Shown when a request failed: what happened, and a way to try again. Never a blank page. */
+export function ErrorState({ error, onRetry, title = 'Could not load this', compact }: { error: unknown; onRetry?: () => void; title?: string; compact?: boolean }) {
+  return (
+    <div role="alert" className={clsx('card flex flex-col items-center text-center', compact ? 'px-4 py-6' : 'px-6 py-12')}>
+      <div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-red-50 text-red-600">
+        <AlertTriangle className="size-5" aria-hidden />
+      </div>
+      <h3 className="text-[15px] font-semibold text-zinc-900">{title}</h3>
+      <p className="mt-1 max-w-md text-sm text-zinc-600">{errorMessage(error)}</p>
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="mt-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 text-sm font-medium text-zinc-800 shadow-card hover:bg-zinc-50">
+          <RotateCw className="size-4" aria-hidden /> Try again
+        </button>
+      )}
     </div>
   );
 }

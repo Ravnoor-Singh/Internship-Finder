@@ -3,11 +3,11 @@ import { Types, type PipelineStage } from 'mongoose';
 import { Application, Job, JobMatch, SavedJob, SearchHistory } from '../models/index.js';
 import { currentUser } from '../middleware/auth.js';
 import { getQuery } from '../middleware/validate.js';
-import { notFound } from '../utils/errors.js';
+import { badRequest, notFound } from '../utils/errors.js';
 import { escapeRegex } from '../utils/text.js';
 import { verifyJob } from '../services/linkVerifier.js';
 import { extractFromUrl } from '../services/importService.js';
-import { upsertJob } from '../services/jobStore.js';
+import { savePrivateImport } from '../services/jobStore.js';
 import { scoreJobsForUser } from '../services/searchService.js';
 import { loadMatchContext } from '../services/userContext.js';
 import { parseLocation } from '../utils/geo.js';
@@ -244,7 +244,7 @@ export async function importSave(req: Request, res: Response) {
   const geo = parseLocation(b.location);
   const isIntern = looksLikeInternship(b.title, b.employmentType);
   const hasPay = Boolean(b.stipendCurrency && (b.stipendMin || b.stipendMax));
-  const result = await upsertJob(
+  const result = await savePrivateImport(
     {
       externalId: b.url,
       title: b.title,
@@ -270,15 +270,12 @@ export async function importSave(req: Request, res: Response) {
       sourceUrl: b.url,
       tags: [],
     },
-    'manual',
-    'Manual import',
-  );
-  if (!result) throw notFound('Could not save this job');
-  if (result.created) {
-    result.job.manualImport = true;
-    result.job.importedBy = u.oid;
-    await result.job.save();
-  }
+    u.oid,
+  ).catch((err: Error & { statusCode?: number }) => {
+    if (err.statusCode === 400) throw badRequest(`This link cannot be used: ${err.message}.`);
+    throw err;
+  });
+  if (!result) throw badRequest('Title and company are required.');
   const { profile, prefs } = await loadMatchContext(u.oid);
   await scoreJobsForUser(u.oid, [String(result.job._id)], profile, prefs);
   if (b.save) await SavedJob.updateOne({ user: u.oid, job: result.job._id }, { $setOnInsert: { user: u.oid, job: result.job._id } }, { upsert: true });

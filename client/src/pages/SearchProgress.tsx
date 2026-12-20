@@ -6,7 +6,8 @@ import { ArrowRight, CheckCircle2, CircleDashed, ExternalLink, KeyRound, Loader2
 import { api } from '../lib/api';
 import type { SearchRecord, SourceRun } from '../lib/types';
 import { formatDateTime } from '../lib/format';
-import { Badge, Card, PageHeader, SectionTitle, Skeleton } from '../components/ui';
+import { Badge, Card, EmptyState, ErrorState, PageHeader, SectionTitle, Skeleton } from '../components/ui';
+import { AxiosError } from 'axios';
 
 function StatusIcon({ s }: { s: SourceRun['status'] }) {
   if (s === 'ok') return <CheckCircle2 className="size-4 text-emerald-600" />;
@@ -23,19 +24,36 @@ export default function SearchProgress() {
   const q = useQuery({
     queryKey: ['search', id],
     queryFn: async () => (await api.get<{ search: SearchRecord }>(`/searches/${id}`)).data.search,
-    refetchInterval: (query) => (query.state.data && ['completed', 'failed'].includes(query.state.data.status) ? false : 1500),
+    // Stops polling once the search has ended, and while requests are failing (the error state offers a retry).
+    refetchInterval: (query) =>
+      query.state.status === 'error' || (query.state.data && ['completed', 'failed'].includes(query.state.data.status)) ? false : 1500,
+    retry: (count, err) => !(err instanceof AxiosError && err.response?.status === 404) && count < 2,
   });
   const s = q.data;
   useEffect(() => {
-    if (s?.status === 'completed') {
+    if (s?.status === 'completed' || s?.status === 'failed') {
       qc.invalidateQueries({ queryKey: ['matches'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       qc.invalidateQueries({ queryKey: ['notifications'] });
+      qc.invalidateQueries({ queryKey: ['searches'] });
+      qc.invalidateQueries({ queryKey: ['me'] }); // onboarding: "Run your first search" is done
     }
   }, [s?.status, qc]);
 
   if (q.isLoading) return <Skeleton className="h-96 w-full" />;
-  if (!s) return <p className="text-sm text-zinc-600">Search not found.</p>;
+  if (q.isError && !(q.error instanceof AxiosError && q.error.response?.status === 404)) {
+    return <ErrorState title="Could not load this search" error={q.error} onRetry={() => void q.refetch()} />;
+  }
+  if (!s) {
+    return (
+      <EmptyState
+        icon={<XCircle className="size-6" />}
+        title="Search not found"
+        description="It may have been deleted. Your search history lists every search you ran."
+        action={<Link to="/history" className="inline-flex h-9 items-center rounded-lg bg-brand-600 px-3.5 text-sm font-medium text-white">Open search history</Link>}
+      />
+    );
+  }
 
   const auto = s.sources.filter((x) => x.mode !== 'external');
   const done = auto.filter((x) => ['ok', 'error', 'skipped'].includes(x.status)).length;

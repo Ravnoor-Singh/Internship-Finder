@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { env, isProd } from './config/env.js';
 import { api } from './routes/index.js';
-import { apiLimiter, sanitizeBody } from './middleware/security.js';
+import { apiLimiter, checkOrigin, sanitizeBody } from './middleware/security.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 
 export function createApp() {
@@ -41,7 +41,12 @@ export function createApp() {
   app.use(express.json({ limit: '200kb' }));
   app.use(cookieParser());
   app.use(sanitizeBody);
-  app.use('/api', apiLimiter, api);
+  // API answers are per-user: never cached by browsers or shared caches (downloads set their own private header).
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/api', checkOrigin, apiLimiter, api);
   app.use('/api', notFoundHandler);
 
   // In production, serve the built React app from the same origin.
