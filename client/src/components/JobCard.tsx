@@ -1,4 +1,6 @@
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { api } from '../lib/api';
 import clsx from 'clsx';
 import { AlertTriangle, Ban, Bookmark, BookmarkCheck, CalendarClock, Check, Clock, ExternalLink, Globe2, MapPin, RotateCcw, Wallet } from 'lucide-react';
 import type { Match } from '../lib/types';
@@ -21,6 +23,9 @@ export function JobCard({ m, onSave, onExclude, busy }: { m: Match; onSave: (m: 
   const missing = m.missingSkills.slice(0, 3);
   const due = daysUntil(j.deadline);
   const titleId = `job-${m._id}`;
+  const qc = useQueryClient();
+  // Start loading the details when the pointer or keyboard reaches the title, so opening it feels instant.
+  const prefetch = () => qc.prefetchQuery({ queryKey: ['job', j._id], queryFn: async () => (await api.get(`/jobs/${j._id}`)).data, staleTime: 30_000 });
 
   return (
     <article aria-labelledby={titleId} className={clsx('card group p-4 transition hover:border-zinc-300 hover:shadow-raised sm:p-5', m.excluded && 'opacity-75')}>
@@ -30,7 +35,7 @@ export function JobCard({ m, onSave, onExclude, busy }: { m: Match; onSave: (m: 
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 id={titleId} className="text-[15px] leading-snug font-semibold text-zinc-900">
-                <Link to={`/jobs/${j._id}`} className="hover:text-brand-700 focus-visible:text-brand-700">
+                <Link to={`/jobs/${j._id}`} onMouseEnter={prefetch} onFocus={prefetch} className="hover:text-brand-700 focus-visible:text-brand-700">
                   {j.title}
                 </Link>
               </h3>

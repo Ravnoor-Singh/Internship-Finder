@@ -16,5 +16,7 @@ const notificationSchema = new Schema(
   { timestamps: true },
 );
 notificationSchema.index({ user: 1, read: 1, createdAt: -1 });
+// The notification list: newest first for one user.
+notificationSchema.index({ user: 1, createdAt: -1 });
 
 export const Notification = model('Notification', notificationSchema);

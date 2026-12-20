@@ -34,7 +34,9 @@ export async function connectDatabase(uriOverride?: string): Promise<void> {
     logger.info(`Using embedded local MongoDB (data in ${dbPath})`);
   }
 
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+  // Serverless: many small instances, each handling few requests at once. A small pool per
+  // instance keeps the total number of Atlas connections well below the cluster's limit.
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60_000 });
   lastUri = uri;
   logger.info('MongoDB connected');
 }
