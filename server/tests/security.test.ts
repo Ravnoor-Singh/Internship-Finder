@@ -14,6 +14,7 @@ import { SEARCH_STALE_MS, startSearch } from '../src/services/searchService.js';
 import { inspectDocx, MAX_PDF_PAGES } from '../src/services/resumeParser.js';
 import { assertPublicUrl, publicOnlyLookup } from '../src/utils/http.js';
 import { sharedLimiter } from '../src/middleware/security.js';
+import { canonicalSkill } from '../src/services/skills.js';
 import { AUTH_COOKIE } from '../src/middleware/auth.js';
 
 beforeAll(async () => {
@@ -302,5 +303,20 @@ describe('SSRF protection for user-supplied links', () => {
   it('checks the address at connect time (DNS rebinding): a name resolving to a private address is refused', async () => {
     const err = await new Promise<NodeJS.ErrnoException | null>((resolve) => publicOnlyLookup('localhost', {}, (e) => resolve(e)));
     expect(err?.code).toBe('EPRIVATE');
+  });
+});
+
+describe('CV skill edits', () => {
+  it('keeps a skill whose name is also another skill\'s alias (PostgreSQL is not renamed to SQL)', async () => {
+    expect(canonicalSkill('PostgreSQL')).toBe('PostgreSQL');
+    expect(canonicalSkill('postgres')).toBe('PostgreSQL');
+    expect(canonicalSkill('MySQL')).toBe('MySQL');
+    expect(canonicalSkill('t-sql')).toBe('SQL');
+    const { agent } = await newUser();
+    await agent.post('/api/resume').attach('file', await makePdf(), { filename: 'cv.pdf', contentType: 'application/pdf' }).expect(201);
+    const before = (await agent.get('/api/resume')).body.resume.analysis;
+    const skills = [...before.skills.filter((s: string) => s !== 'PostgreSQL'), 'PostgreSQL', 'SQL', 'Docker'];
+    const saved = await agent.put('/api/resume/analysis').send({ ...before, skills }).expect(200);
+    expect(saved.body.resume.analysis.skills).toEqual(expect.arrayContaining(['PostgreSQL', 'SQL', 'Docker']));
   });
 });

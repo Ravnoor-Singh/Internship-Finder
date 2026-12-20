@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
@@ -8,7 +8,6 @@ import { Button, Card, Field, Input, Modal, PageHeader, PasswordInput, SectionTi
 
 export default function Settings() {
   const { user, refresh, logout } = useAuth();
-  const qc = useQueryClient();
   const nav = useNavigate();
   const health = useQuery({ queryKey: ['health'], queryFn: async () => (await api.get<{ ai: boolean; email: boolean; fx: { source: string; fetchedAt: string } | null }>('/health')).data });
   const [name, setName] = useState('');
@@ -44,7 +43,6 @@ export default function Settings() {
   const logoutAll = useMutation({
     mutationFn: () => api.post('/auth/logout-all'),
     onSuccess: async () => {
-      qc.clear();
       await logout();
       nav('/login');
     },
@@ -53,7 +51,6 @@ export default function Settings() {
   const deleteAccount = useMutation({
     mutationFn: () => api.delete('/account', { data: { password: del.password } }),
     onSuccess: async () => {
-      qc.clear();
       await logout();
       nav('/');
       toast.success('Your account and all its data were deleted.');

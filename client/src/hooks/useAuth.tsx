@@ -38,13 +38,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     staleTime: 60_000,
     retry: false,
   });
+  /**
+   * Signs the user out in the client: first "no user" (the route guards leave the private
+   * pages, which unmount their queries), then the cached private data is dropped. In the
+   * other order the open page would refetch with no session and flash an error.
+   */
+  const forgetSession = () => {
+    qc.setQueryData(['me'], null);
+    queueMicrotask(() => qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'me' }));
+  };
+
   // A 401 from any protected request means the session ended (expired, logged out elsewhere,
   // password changed): forget the user so the route guard sends them to the login page.
   useEffect(() => {
     const id = api.interceptors.response.use(undefined, (err: unknown) => {
       if (err instanceof AxiosError && err.response?.status === 401 && !String(err.config?.url ?? '').startsWith('/auth/') && qc.getQueryData(['me'])) {
-        qc.clear();
-        qc.setQueryData(['me'], null);
+        forgetSession();
         toast.error('Your session has ended. Please log in again.', { id: 'session-ended' });
       }
       return Promise.reject(err);
@@ -61,8 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refresh: () => qc.invalidateQueries({ queryKey: ['me'] }),
     logout: async () => {
       await api.post('/auth/logout').catch(() => undefined);
-      qc.clear();
-      qc.setQueryData(['me'], null);
+      forgetSession();
     },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

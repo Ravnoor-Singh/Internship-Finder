@@ -53,10 +53,12 @@ function Protected({ children }: { children: ReactNode }) {
   return <AppShell>{children}</AppShell>;
 }
 
+/** Login and register: once signed in, go where the user was heading (or the dashboard). */
 function PublicOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
+  const loc = useLocation();
   if (loading) return <FullPageSpinner />;
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Navigate to={(loc.state as { from?: string } | null)?.from ?? '/dashboard'} replace />;
   return <>{children}</>;
 }
 

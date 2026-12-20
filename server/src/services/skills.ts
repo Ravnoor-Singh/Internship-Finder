@@ -186,10 +186,14 @@ export function canonicalSkill(raw: string): string {
   const t = raw.trim();
   if (!t) return t;
   const lower = t.toLowerCase();
-  for (const s of SKILLS) {
-    if (s.name.toLowerCase() === lower || s.aliases?.includes(lower)) return s.name;
-  }
-  return t;
+  // An exact skill name wins over another skill's alias: "PostgreSQL" is its own skill,
+  // even though the broader "SQL" entry also lists it as an alias.
+  const exact = SKILLS.find((s) => s.name.toLowerCase() === lower);
+  if (exact) return exact.name;
+  // An alias listed by several skills ("postgres") belongs to the more specific one, whose name contains it.
+  const byAlias = SKILLS.filter((s) => s.aliases?.includes(lower));
+  const specific = byAlias.find((s) => s.name.toLowerCase().includes(lower));
+  return (specific ?? byAlias[0])?.name ?? t;
 }
 
 export function skillCategory(name: string): SkillDef['category'] | undefined {

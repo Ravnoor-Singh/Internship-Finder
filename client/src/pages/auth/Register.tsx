@@ -29,8 +29,9 @@ export default function Register() {
     setError('');
     try {
       await api.post('/auth/register', { name, email, password });
+      // The next step is the CV upload: tell the sign-in redirect where to go.
+      nav('/register', { replace: true, state: { from: '/cv' } });
       await refresh();
-      nav('/cv', { replace: true });
     } catch (e) {
       setError(errorMessage(e));
     }

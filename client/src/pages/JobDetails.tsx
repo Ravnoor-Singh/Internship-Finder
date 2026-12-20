@@ -85,7 +85,10 @@ export default function JobDetails() {
     mutationFn: async () => {
       if (q.data?.application) return api.patch(`/applications/${q.data.application._id}`, app);
       const r = await api.post<{ application: Application }>('/applications', { jobId: id, status: app.status, notes: app.notes });
-      return api.patch(`/applications/${r.data.application._id}`, { appliedAt: app.appliedAt, interviewAt: app.interviewAt, followUpAt: app.followUpAt });
+      // Send only the dates the user filled in: an empty field would erase the applied date
+      // the server records when an application starts as "Applied".
+      const dates = Object.fromEntries((['appliedAt', 'interviewAt', 'followUpAt'] as const).filter((k) => app[k]).map((k) => [k, app[k]]));
+      return Object.keys(dates).length ? api.patch(`/applications/${r.data.application._id}`, dates) : r;
     },
     onSuccess: () => {
       refreshLists();

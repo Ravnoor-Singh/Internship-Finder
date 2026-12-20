@@ -1,6 +1,6 @@
 # Internship Finder: Audit Report
 
-Status: **Phase 4 of 5 done (performance optimization)**. This report is updated at the end of every phase.
+Status: **All 5 phases done.** Last updated 2026-12-20. This report is updated at the end of every phase.
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -8,7 +8,7 @@ Status: **Phase 4 of 5 done (performance optimization)**. This report is updated
 | 2 | Critical and high-severity bug and security fixes | Done |
 | 3 | UX/UI redesign, responsiveness, accessibility | Done |
 | 4 | Performance optimization | Done |
-| 5 | Final testing and production-readiness review | Planned |
+| 5 | Final testing and production-readiness review | Done |
 
 Severity: **CRITICAL** (immediate security or data-loss risk), **HIGH** (serious security, reliability or functionality problem), **MEDIUM** (meaningful bug, performance or UX problem), **LOW** (minor improvement or polish).
 
@@ -26,20 +26,31 @@ Internship Finder is a working MERN application (React 19, Vite, Tailwind 4, Tan
 - Uploaded files are checked by their real signature and kept in private storage.
 - User-supplied URLs go through an SSRF guard that re-checks every redirect hop.
 
-The baseline is green: the server typecheck passes, the full build passes, and all **160 server tests pass**.
+The baseline was green: the server typecheck passed, the full build passed, and all **160 server tests passed**. That did not mean the app was bug-free: this audit found and fixed 3 HIGH security and reliability issues, a HIGH scalability issue, and several user-facing bugs. Five of them only showed up when clicking through real user journeys in Phase 5.
 
-The most important problems found are:
+The most important problems found (all fixed) are:
 
 1. **HIGH, confirmed in production:** password-reset links (live tokens) and full email bodies are written to the server log, because SMTP is not configured on the Vercel project.
 2. **HIGH:** manually imported jobs are merged into the shared job catalogue. One user can change the title, company, description or stipend that other users see.
 3. **HIGH:** a search interrupted by the serverless time limit stays `running` forever. Its progress page polls without end and the record can never be deleted.
-4. **MEDIUM:** the Dashboard, Results and every other data page have no error state. A failed request leaves a blank page.
+4. **HIGH (scalability):** the internship list joined and sorted every one of a user's jobs, full descriptions included, on every page view. This would fail at roughly 15,000 matches.
+5. **HIGH (functionality):** **Save from the internship list never worked.** An optimistic cache update threw before the request was sent (found in Phase 5).
+6. **MEDIUM:** the Dashboard, Results and every other data page had no error state. Search Start crashed to a blank page after visiting Preferences, because of a cache-key collision, or when its requests failed.
 
-None of these is CRITICAL. The only CRITICAL entries in `npm audit` are in the development-only in-memory database (see the Dependency Audit).
+None of these is CRITICAL.
+
+**Outcome:**
+
+- 183 automated tests (23 new) pass.
+- `npm audit` reports 0 vulnerabilities.
+- All 20 user journeys were verified in the browser.
+- Every phase was deployed to production on Vercel and checked live.
+
+The app is ready for production use once SMTP is configured (see section 10). The only CRITICAL entries in `npm audit` are in the development-only in-memory database (see the Dependency Audit).
 
 ---
 
-## 1. UX/UI Audit (baseline)
+## 1. UX/UI Audit
 
 | # | Severity | Area | Finding | Status |
 |---|---|---|---|---|
@@ -96,11 +107,22 @@ Further issues found and fixed during Phase 3:
 | # | Severity | File | Root cause | Impact | Status |
 |---|---|---|---|---|---|
 | B1 | HIGH (**fixed**) | `server/src/services/searchService.ts` | "Search running" is an in-memory `Set` per serverless instance. A search killed at the 300 s function limit (or by a crash) stays `status: running` | Its progress page spins forever. `DELETE /searches/:id` refuses running searches, so the record can never be removed. Another instance does not see the lock, so concurrent searches are possible | Confirmed by code path |
-| B2 | MEDIUM | `client/src/pages/*` | Missing error states (see U1 to U4) | Blank pages on API failure | Confirmed |
+| B2 | MEDIUM (**fixed**) | `client/src/pages/*` | Missing error states (see U1 to U4) | Blank pages on API failure | Confirmed |
 | B3 | MEDIUM (**fixed**) | `server/src/config/env.ts` | `isProd` depends only on `NODE_ENV`. If the runtime does not set it, production protections (Secure cookie, CSP, hidden error details) are off | Weaker cookies and headers | Potential (depends on the Vercel runtime) |
 | B4 | LOW (**fixed**) | `server/src/middleware/auth.ts` | The cookie `maxAge` is hard-coded to 7 days, independent of `JWT_EXPIRES_IN` | Cookie and token lifetimes can disagree | Confirmed |
 | B5 | LOW (**fixed**) | `client/src/pages/SearchProgress.tsx` | A completed search does not refresh the `me` onboarding state or the search history | The checklist keeps showing "Run your first search" for up to 60 s | Confirmed |
 | B6 | LOW (**fixed**) | `server/src/services/resumeParser.ts` | `PARSE_FAILED` returns the parser's raw error message to the client | Leaks internal library messages | Confirmed |
+
+Bugs found in **Phase 5** by clicking through the user journeys in the browser (all confirmed, all fixed):
+
+| # | Severity | File | Root cause | Impact | Fix and verification |
+|---|---|---|---|---|---|
+| B7 | HIGH | `client/src/hooks/useJobActions.ts` | The optimistic update ran `setQueriesData` on every query under `['matches']`, including the facets query, which has no `items`. `old.items.map` threw in `onMutate`, so the mutation never sent its request | **Saving an internship from the results list silently did nothing** (no request, no error shown) whenever the filter facets were loaded, which is always on that page | The update only patches data that has an `items` array. Verified in the browser: the button switches to "Saved", a toast appears, and `/api/saved` contains the job |
+| B8 | MEDIUM | `pages/Preferences.tsx`, `pages/Sources.tsx`, `pages/SearchStart.tsx` | Three pages cached different shapes under the same query key `['sources']`: an array, versus `{ sources, query }` | Opening Search after Preferences or Sources ("Save and search") crashed with `Cannot read properties of undefined (reading 'variants')` | A single `useSources()` hook, so the key always holds one shape. Verified by navigating Preferences, then Sources, then Search. All other shared keys were checked for the same problem |
+| B9 | MEDIUM | `services/skills.ts` `canonicalSkill` | Skills were matched in list order, and the broad "SQL" entry lists `postgresql` and `mysql` as aliases ahead of the dedicated PostgreSQL and MySQL entries | Saving any edit on the CV analysis page **silently removed PostgreSQL and MySQL** (renamed to SQL, then de-duplicated) | An exact skill name wins over an alias; a shared alias goes to the more specific skill. Regression test "keeps a skill whose name is also another skill's alias" |
+| B10 | MEDIUM | `pages/JobDetails.tsx` | "Start tracking" created the application (the server stamps `appliedAt` for "Applied"), then sent the empty date fields, which cleared it | Applications started as "Applied" had no applied date | Only filled-in dates are sent. Verified: `appliedAt` is set |
+| B11 | LOW | `hooks/useAuth.tsx` | Logout cleared the query cache while the page was still mounted, so its queries refetched without a session | A "Could not load your dashboard: Please log in" error flashed on every logout | Mark signed-out first, then drop cached data. Verified |
+| B12 | LOW | `App.tsx` (`PublicOnly`), `auth/Register.tsx` | After sign-up, the public-route guard redirected to `/dashboard` before the form's own navigation to `/cv` | New users skipped the "Upload your CV" step | The guard honours the intended destination (also after logging in from an expired session). Verified: sign-up lands on `/cv`; logging back in returns to the page you were on |
 
 ## 3. Security Audit
 
@@ -159,11 +181,13 @@ The same test checks that every sort order is correct, that paging through all r
 
 **Search architecture (unchanged by design):** independent source adapters, per-source budgets, the SerpApi MongoDB cache and cross-instance lease, duplicate protection, and provider-specific failure handling are preserved. Phase 2 added the 200 s search budget so searches finish inside Vercel's 300 s limit.
 
-## 5. Code Quality Audit (baseline)
+## 5. Code Quality Audit
 
 - The code is TypeScript `strict` throughout and well commented, with a clear split between controllers, services and integrations.
-- `Record<string, any>` is used in a few controllers (`importSave`, `updateAnalysis`, `savePreferences`) where Zod types are already available.
-- The client repeats `inline-flex h-9 ... bg-brand-600` link-button classes across many pages instead of sharing one component.
+- **Improved:** button and link styles are now shared (`.btn` classes, `LinkButton`, `ExternalButton`) instead of repeated class strings; UI primitives live in one design-system module.
+- **Improved:** one hook per shared query (`useSources`) prevents cache-shape collisions; the optimistic update only touches list data.
+- **Improved:** security-relevant logic is centralised (`pinnedFetch`/`safeFetch`, `checkOrigin`, `sharedLimiter`, `savePrivateImport`).
+- **Remaining (LOW):** `Record<string, any>` is still used in a few controllers (`importSave`, `updateAnalysis`, `savePreferences`), where the Zod-inferred types could be used. It is left as is because the bodies are already validated by Zod at the route.
 
 ## 6. Dependency Audit
 
@@ -204,22 +228,75 @@ Outdated packages: only patch or minor releases within the declared ranges (Mong
 
 ## 8. Remaining Risks
 
-See the tables above. They are tracked into the next phases.
+| Risk | Severity | Why it is not fully resolved | Recommendation |
+|---|---|---|---|
+| **No SMTP on the production Vercel project** | HIGH (functionality) | Configuration, not code. Without it, password-reset emails cannot be sent, and the reset links are deliberately no longer logged | Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` in Vercel (for example with a transactional email provider), then redeploy. The forgot-password page tells users when email is not set up |
+| MongoDB Atlas allows `0.0.0.0/0` | MEDIUM | Vercel functions have no fixed outgoing IP addresses on the current plan | Keep a dedicated database user with `readWrite` on this one database only and a long random password; rotate it on any suspicion. Vercel Secure Compute or Atlas private networking would allow an IP allow-list (paid features) |
+| The general API rate limit is per instance | LOW | Counting every API request in MongoDB costs a database write per request | The security-relevant limits (login, account, search) are already shared through MongoDB. Add Vercel WAF rate limiting if abuse appears |
+| The per-account login limit can be used to lock a victim out for 15 minutes | LOW | This is the standard trade-off of account-based throttling | Password reset still works during a lockout. Monitor `ratelimits` if needed |
+| Scheduled searches run once a day on Vercel Hobby (06:00 UTC) | LOW | Platform limit of the cron plan | Shown in the UI. On a Pro plan, change `vercel.json` `crons` to an hourly schedule |
+| Long searches with many sources | LOW | The 200 s search budget and 300 s function limit | Sources not started in time are reported, and stale searches expire after 6 minutes |
+| No automated front-end tests | LOW | The client has no test runner; adding one is a new dev dependency and a larger change | All 20 journeys were verified manually in the browser (section 9). Consider Vitest with Testing Library, or Playwright, for the journeys above |
+| Sort fields copied onto matches can lag behind job edits | LOW | The fast list path sorts on `JobMatch.postedAt` and `company`, copied when the job is scored. A provider can later fill a missing date or correct a company name | The next search or rescore refreshes them. This only affects tie ordering |
+| Preview deployments with the Vercel toolbar | LOW | The CSP allows scripts only from the app's own origin, so the Vercel preview toolbar (an external script) is blocked on preview URLs | Production is unaffected. Relax `script-src` on previews if the toolbar is needed |
+| Major upgrades not applied (`helmet` 9, `unpdf` 3, `@vercel/functions` 4) | LOW | Breaking major versions; the current versions have no known vulnerabilities | Upgrade one at a time, with the test suite |
 
 ## 9. Testing Results
 
-| Command | Baseline (Phase 1) | After Phase 2 |
+| Command or check | Baseline (Phase 1) | Final (Phase 5) |
 |---|---|---|
 | `npm run typecheck --prefix server` | Pass | Pass |
 | `npm run build` (server `tsc` and client `tsc` plus `vite build`) | Pass | Pass |
-| `npm test` (Vitest and Supertest, in-memory MongoDB, external keys blanked) | 160 / 160 pass, 5 files | **182 / 182 pass**, 7 files (19 security regression tests, dashboard API assertions, 3 performance and correctness tests) |
+| `npm test` (Vitest and Supertest, in-memory MongoDB, every external key blanked, providers mocked) | 160 / 160 pass, 5 files | **183 / 183 pass**, 7 files |
 | `npm audit` (root, server, client) | Server: 3 critical (dev-only) | **0 vulnerabilities** in all three |
-| `server/tests/perf.test.ts` (Phase 4) | | 3 tests pass; timings in section 4 |
-| Browser checks (Phase 3, local dev server) | | Every app page at 360 px and 768 px has no horizontal overflow (scripted check of `scrollWidth` and unclipped elements). Visual checks at 1366 px and 390 px. A real search with two free public sources (Remotive, Himalayas) ran end to end. Keyword filter, filter chips, mobile drawer focus and scroll lock all verified |
+| Performance test (3,000 listings) | | Pass; timings in section 4 |
+| Responsive check (17 app pages) | | No horizontal overflow at 360 px and 768 px; visual checks at 390, 1024 and 1366 px |
+| Production checks after each deploy | | Security headers present on pages and API; `/api/health` reports the database as connected; a cross-site POST is refused with 403; the app loads with no CSP violations |
 
-## 10. Production Readiness (baseline)
+**User journeys** (local dev server, embedded MongoDB, a fresh test account; searches used only the two free public sources Remotive and Himalayas, so no paid quota was used):
 
-The three blockers found in Phase 1 (S1, S2, B1) are fixed and covered by regression tests. Remaining before production-ready:
+| # | Journey | Result |
+|---|---|---|
+| 1 | Register (inline validation, live password rules, then lands on the CV step) | Pass (after fix B12) |
+| 2 | Log in and log out | Pass (after fix B11) |
+| 3 | Upload a CV (PDF): parsed, 18 skills extracted | Pass |
+| 4 | Review and edit the CV analysis, save | Pass (after fix B9) |
+| 5 | Configure preferences (roles), unsaved-changes bar, save | Pass |
+| 6 | Start a search from the UI with selected sources | Pass (after fix B8) |
+| 7 | Observe search progress (live per-source status, 76 listings) | Pass |
+| 8 | Open results | Pass |
+| 9 | Filters and sorting (keyword, chips, sort by date) | Pass |
+| 10 | Open job details | Pass |
+| 11 | Save and hide internships | Pass (after fix B7) |
+| 12 | Track an application | Pass (after fix B10) |
+| 13 | Notes and a follow-up reminder | Pass |
+| 14 | Generate and download a PDF report (74 internships, valid `%PDF`, 505 kB) | Pass |
+| 15 | Export CSV (shortlist) | Pass |
+| 16 | Search history | Pass |
+| 17 | Notifications ("Search finished", "1 new internship match you at 70%+") | Pass |
+| 18 | Import a job manually (private, saved and scored) | Pass |
+| 19 | Update account settings (name) | Pass |
+| 20 | Delete the account and verify clean-up | Pass: the database had **0** documents left for the user in all 10 user collections, and the imported job and stored files were removed |
 
-- **Configure SMTP** (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) on Vercel. Without it, users cannot receive password-reset links (by design they are no longer logged).
-- The UX, accessibility and performance work in Phases 3 and 4.
+**Failure scenarios:**
+
+| Scenario | How it was tested | Result |
+|---|---|---|
+| Backend unavailable or network interruption | API server stopped while the app was open; restarted; "Try again" | Error state with retry; recovers |
+| Database unavailable | `api.test.ts` (connection state forced to down) | 503 with a clear message |
+| Expired session | Session ended on the server, then in-app navigation | Toast, redirect to login, return to the same page after logging in |
+| Invalid input | Weak password in registration; Zod tests | Inline errors; 400 with field messages |
+| Failed file upload | Tests: wrong type, disguised file, zip bomb, oversized PDF, damaged PDF | 415 or 422 with safe messages; UI shows the reason |
+| Failed or rate-limited provider | `api.test.ts`, `serpapi.test.ts` (mocked) | The search continues with the other sources; search links are used as a fallback |
+| No search results | Empty states on Results, Dashboard and Search history | Pass |
+| Invalid application link | Link-verification tests (404, 410, 403, 5xx, private address) | Classified, never marked expired on a temporary failure |
+| Unauthorized access | Cross-user tests (jobs, applications, searches, CV, imports) | 404, no data leaked |
+
+## 10. Production Readiness
+
+**Verdict: ready for production, with one configuration step.**
+
+- Every phase is deployed to Vercel production (`main` → `internship-finder-ochre-iota.vercel.app`) and was checked live after each deploy.
+- No known CRITICAL or HIGH code issues remain. All confirmed vulnerabilities and bugs in this report are fixed and covered by tests or browser verification.
+- **Before announcing password reset to users: configure SMTP** on Vercel (section 8). This is the only HIGH item left, and it is configuration, not code.
+- Recommended next: front-end journey tests (Playwright); a least-privilege Atlas user check; `vercel.json` hourly cron on a Pro plan.

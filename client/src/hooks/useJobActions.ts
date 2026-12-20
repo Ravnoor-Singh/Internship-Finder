@@ -6,9 +6,11 @@ import type { Match } from '../lib/types';
 /** Save / unsave and exclude / restore with optimistic list updates. */
 export function useJobActions() {
   const qc = useQueryClient();
+  // Only list pages hold `items`: other queries under ['matches'] (the filter facets) must be left alone,
+  // otherwise the optimistic update throws and the request is never sent.
   const patchLists = (jobId: string, patch: Partial<Match>) => {
-    qc.setQueriesData<{ items: Match[] }>({ queryKey: ['matches'] }, (old) =>
-      old ? { ...old, items: old.items.map((m) => (m.job._id === jobId ? { ...m, ...patch } : m)) } : old,
+    qc.setQueriesData<{ items?: Match[] }>({ queryKey: ['matches'] }, (old) =>
+      old && Array.isArray(old.items) ? { ...old, items: old.items.map((m) => (m.job._id === jobId ? { ...m, ...patch } : m)) } : old,
     );
   };
   const save = useMutation({

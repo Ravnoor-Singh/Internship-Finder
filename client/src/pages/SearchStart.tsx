@@ -8,12 +8,13 @@ import type { Preferences, Resume, SearchRecord, SourceInfo } from '../lib/types
 import { WORK_MODE_LABEL } from '../lib/format';
 import { Badge, Button, Card, ErrorState, LinkButton, Notice, PageHeader, PageSkeleton, SectionTitle } from '../components/ui';
 import { SourceStatusBadge } from '../components/SourceStatus';
+import { useSources } from '../hooks/useSources';
 
 export default function SearchStart() {
   const nav = useNavigate();
   const prefs = useQuery({ queryKey: ['preferences'], queryFn: async () => (await api.get<{ preferences: Preferences }>('/preferences')).data.preferences });
   const resume = useQuery({ queryKey: ['resume'], queryFn: async () => (await api.get<{ resume: Resume | null }>('/resume')).data });
-  const sources = useQuery({ queryKey: ['sources'], queryFn: async () => (await api.get<{ sources: SourceInfo[]; query: { variants: string[]; queries: string[] } }>('/sources')).data });
+  const sources = useSources();
   const history = useQuery({ queryKey: ['searches', 1], queryFn: async () => (await api.get<{ items: SearchRecord[]; running: boolean }>('/searches')).data });
   const [roles, setRoles] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);

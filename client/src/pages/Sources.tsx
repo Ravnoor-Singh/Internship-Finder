@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ExternalLink, KeyRound, PlugZap, RefreshCw } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import type { SourceInfo, SourceStatus, SourceTestResult } from '../lib/types';
 import { timeAgo } from '../lib/format';
 import { Button, Card, ErrorState, PageHeader, PageSkeleton } from '../components/ui';
+import { useSources } from '../hooks/useSources';
 import { SOURCE_STATUS, SourceStatusBadge } from '../components/SourceStatus';
 import { summarizeSourceChecks } from '../lib/sourceChecks';
 
@@ -37,7 +38,8 @@ const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_l
 
 export default function Sources() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['sources'], queryFn: async () => (await api.get<{ sources: SourceInfo[] }>('/sources')).data.sources });
+  const catalog = useSources();
+  const q = { ...catalog, data: catalog.data?.sources };
   const [results, setResults] = useState<Record<string, SourceTestResult>>({});
   const [testing, setTesting] = useState<string | null>(null);
 
