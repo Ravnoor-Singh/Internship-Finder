@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
 import { ApiCache, Job, JobIdentity, JobMatch, JobSource, SearchHistory } from '../src/models/index.js';
+import { htmlToText } from '../src/utils/text.js';
 import { UpstreamError } from '../src/utils/http.js';
 import { createSharedCache } from '../src/services/sharedCache.js';
 import { identityKeys, normaliseRaw, upsertJob, upsertJobs, upsertJobAsSeparateInstance } from '../src/services/jobStore.js';
@@ -213,6 +214,11 @@ describe('storing many listings at once', () => {
       Job.bulkSave = bulkSave;
     }
     expect((await Job.findOne().lean())!.deadline).toEqual(new Date('2030-01-01'));
+  });
+
+  it('survives absurdly nested HTML', () => {
+    const nested = `<p>React internship</p>${'<div>'.repeat(50_000)}x${'</div>'.repeat(50_000)}`;
+    expect(htmlToText(nested)).toContain('React internship');
   });
 
   it('is not slowed down by a listing with an absurdly long number', () => {

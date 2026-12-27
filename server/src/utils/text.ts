@@ -5,6 +5,7 @@ export function htmlToText(html: string | undefined | null, maxLength = 20000): 
   if (!html) return '';
   const text = convert(String(html), {
     wordwrap: false,
+    limits: { maxDepth: 100 }, // absurdly nested HTML would overflow the stack
     selectors: [
       { selector: 'a', options: { ignoreHref: true } },
       { selector: 'img', format: 'skip' },
