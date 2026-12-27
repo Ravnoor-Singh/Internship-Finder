@@ -25,7 +25,7 @@ class ScrapeRequest(BaseModel):
 
 
 class Listing(BaseModel):
-    externalId: str = Field(max_length=300)
+    externalId: str = Field(min_length=1, max_length=300)
     title: str = Field(min_length=1, max_length=300)
     company: str = Field(min_length=1, max_length=200)
     companyLogo: str | None = None
@@ -35,7 +35,7 @@ class Listing(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=20)
     postedAt: datetime | None = None
     deadline: datetime | None = None
-    applyUrl: str
+    applyUrl: str = Field(pattern=r"^https?://[^\s/@]+(/\S*)?$", max_length=2000)
 
 
 class SourceFailure(BaseModel):

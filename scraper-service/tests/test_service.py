@@ -88,6 +88,14 @@ def test_missing_and_malformed_fields_are_left_empty():
     assert sources.when("2026-01-02T00:00:00").tzinfo == timezone.utc
 
 
+@pytest.mark.parametrize("change", [{"applyUrl": u} for u in ("javascript:alert(1)", "/jobs/1", "https://", "ftp://hasjob.co/1", "https://user@hasjob.co/1", "")] + [{"externalId": ""}, {"title": ""}, {"company": ""}])
+def test_a_listing_needs_an_id_title_company_and_web_link(change):
+    good = {"externalId": "1", "title": "Intern", "company": "Co", "applyUrl": "https://hasjob.co/co/1?a=b"}
+    assert sources.Listing(**good)
+    with pytest.raises(ValueError):
+        sources.Listing(**{**good, **change})
+
+
 # ---------- refusals and failures ----------
 
 
