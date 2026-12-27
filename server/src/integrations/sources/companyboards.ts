@@ -13,7 +13,7 @@ import {
   type StipendInfo,
   type WorkMode,
 } from '../../utils/jobParse.js';
-import type { HttpClient } from '../../utils/http.js';
+import { UpstreamError, type HttpClient } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SearchQuery, type SourceAdapter } from './types.js';
 
 /**
@@ -25,7 +25,8 @@ import { isRelevant, withinDays, type RawJob, type SearchQuery, type SourceAdapt
  *
  * Which companies are read is configurable with COMPANY_BOARDS
  * ("greenhouse:stripe,lever:palantir,ashby:ramp"). The default list below was
- * checked against the live APIs; each entry had open internship roles.
+ * checked against the live APIs on 28 December 2026. US employers are mostly
+ * covered by the Simplify source, so the later groups favour India and Europe.
  */
 export type Ats = 'greenhouse' | 'lever' | 'ashby';
 export interface Board {
@@ -41,6 +42,17 @@ export const DEFAULT_COMPANY_BOARDS = [
   'greenhouse:groww', 'greenhouse:point72', 'greenhouse:imc', 'greenhouse:towerresearchcapital',
   'lever:palantir', 'lever:zoox', 'lever:zeta',
   'ashby:snowflake', 'ashby:ramp', 'ashby:notion', 'ashby:perplexity', 'ashby:cohere', 'ashby:modal', 'ashby:sentry',
+  // Europe, India and worldwide: had open internships or graduate roles when checked.
+  'greenhouse:cambridgeconsultantslimited', 'greenhouse:quberesearchandtechnologies', 'greenhouse:earlycareers-px', 'greenhouse:dvtrading',
+  'greenhouse:rubrik', 'greenhouse:addepar1', 'greenhouse:verkada', 'greenhouse:jumptrading', 'greenhouse:drweng', 'greenhouse:virtu',
+  'greenhouse:epicgames', 'greenhouse:davinciderivatives', 'greenhouse:asana', 'greenhouse:deliveroo', 'greenhouse:graphcore',
+  'greenhouse:dropbox', 'greenhouse:dataiku', 'greenhouse:gofundme', 'lever:ekimetrics', 'lever:matchgroup',
+  'ashby:mistral.ai', 'ashby:keyrock', 'ashby:the-exploration-company', 'ashby:talos-trading', 'ashby:niantic-spatial', 'ashby:hcompany',
+  'ashby:remanence', 'ashby:voleon', 'ashby:blp-digital', 'ashby:certa', 'ashby:flagright.com', 'ashby:fanvue.com', 'ashby:light-inc',
+  // Hire in India but had no internship open when checked: read so that new ones appear.
+  'greenhouse:razorpaysoftwareprivatelimited', 'greenhouse:inmobi', 'greenhouse:druva', 'greenhouse:glance', 'greenhouse:sigmoid',
+  'greenhouse:emergentlabsinc', 'greenhouse:gravitonresearchcapital', 'greenhouse:turing', 'lever:meesho',
+  'ashby:sarvam', 'ashby:atlan', 'ashby:lyzr',
 ].join(',');
 
 const BOARD_RE = /^(greenhouse|lever|ashby):([a-z0-9][a-z0-9._-]{0,80})$/i;
@@ -71,6 +83,8 @@ const TECH_RE =
   /\b(software|engineer(ing)?|developer|full[- ]?stack|front[- ]?end|back[- ]?end|web|mobile|ios|android|data|machine learning|ml|ai|research|analyst|analytics|devops|cloud|infrastructure|security|product|design|ux|ui|quant|platform|sre)\b/i;
 const NEW_GRAD_RE = /\b(new grad(uate)?|graduate|university grad|early career|entry[- ]level|junior|campus)\b/i;
 const CACHE = 6 * 3600;
+/** Short timeout: one slow provider must not use up the time of the whole source. */
+const LIST = { cacheTtlSec: CACHE, timeoutMs: 8000 };
 const MAX_DETAILS_PER_BOARD = 15;
 
 interface Candidate {
@@ -105,12 +119,13 @@ interface GhJob {
 }
 
 async function greenhouse(b: Board, http: HttpClient): Promise<Candidate[]> {
-  const d = await http.getJson<{ jobs?: GhJob[] }>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(b.token)}/jobs`, { cacheTtlSec: CACHE });
+  const d = await http.getJson<{ jobs?: GhJob[] }>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(b.token)}/jobs`, LIST);
   return (d.jobs ?? []).map((j) => ({
     board: b,
     id: String(j.id),
     title: decodeEntities(j.title ?? ''),
-    company: j.company_name || titleCase(b.token),
+    // Some employers name the board, not the company: "Rubrik Job Board", "PhysicsX Internships".
+    company: (j.company_name ?? '').replace(/\s+(job board|internships|careers)\s*$/i, '').trim() || titleCase(b.token),
     location: j.location?.name ?? '',
     team: j.departments?.map((x) => x.name).join(', '),
     postedAt: parseDate(j.first_published ?? j.updated_at),
@@ -215,7 +230,7 @@ const FETCHERS: Record<Ats, (b: Board, http: HttpClient) => Promise<Candidate[]>
 const ATS_NAME: Record<Ats, string> = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby' };
 
 function titleCase(token: string): string {
-  return token.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  return token.replace(/\.(com|ai|io)$/, '').replace(/[-_.]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function workModeOf(c: Candidate): WorkMode {
@@ -266,7 +281,7 @@ export const companyboards: SourceAdapter = {
   homepage: 'https://developers.greenhouse.io/job-board.html',
   mode: 'api',
   description:
-    'Internships and new-grad roles straight from company career pages (Stripe, Palantir, Databricks, Figma, Ramp and more), including many YC and Wellfound startups.',
+    'Internships and new-grad roles straight from company career pages (Stripe, Rubrik, Databricks, Mistral, Groww and more), including many YC and Wellfound startups.',
   accessNotes:
     'Official public job-board APIs of Greenhouse, Lever and Ashby; no login or scraping. Only internship and new-grad roles are kept, and each links to the company’s own application page. Companies are set with COMPANY_BOARDS. Cached for 6 hours.',
   regions: ['Worldwide'],
@@ -276,38 +291,35 @@ export const companyboards: SourceAdapter = {
   async search(q, { http }) {
     const list = boards();
     const limit = pLimit(12);
+    const details = pLimit(8);
+    let refused = false; // Greenhouse asked us to slow down: stop asking for descriptions
     const failures: string[] = [];
+    const describe = async (c: Candidate) => {
+      if (refused) return;
+      try {
+        await greenhouseDetail(c, http);
+      } catch (err) {
+        // The listing is still real without its description.
+        if (err instanceof UpstreamError && err.kind === 'rate_limit') refused = true;
+      }
+    };
     const perBoard = await Promise.all(
-      list.map((b) =>
-        limit(async () => {
-          try {
-            return (await FETCHERS[b.ats](b, http)).filter((c) => keepCandidate(q, c) && withinDays(c.postedAt, q.postedWithinDays));
-          } catch (err) {
-            // One company board being down or renamed never fails the whole source.
-            failures.push(`${b.ats}:${b.token} (${(err as Error).message})`);
-            return [];
-          }
-        }),
-      ),
+      list.map(async (b) => {
+        try {
+          const jobs = await limit(async () => (await FETCHERS[b.ats](b, http)).filter((c) => keepCandidate(q, c) && withinDays(c.postedAt, q.postedWithinDays)));
+          const kept = jobs.some((c) => c.needsDetail) ? jobs.slice(0, MAX_DETAILS_PER_BOARD) : jobs;
+          // Descriptions load as soon as their board answers, without waiting for the slowest board.
+          await Promise.all(kept.filter((c) => c.needsDetail).map((c) => details(() => describe(c))));
+          return kept;
+        } catch (err) {
+          // One company board being down or renamed never fails the whole source.
+          failures.push(`${b.ats}:${b.token} (${(err as Error).message})`);
+          return [];
+        }
+      }),
     );
     if (failures.length) logger.warn(`Company boards skipped: ${failures.join('; ')}`);
     if (failures.length === list.length && list.length) throw new Error(`All ${list.length} company boards failed to load`);
-
-    const details = pLimit(8);
-    const kept = perBoard.flatMap((jobs) => jobs.filter((c) => c.needsDetail).slice(0, MAX_DETAILS_PER_BOARD).concat(jobs.filter((c) => !c.needsDetail)));
-    await Promise.all(
-      kept
-        .filter((c) => c.needsDetail)
-        .map((c) =>
-          details(async () => {
-            try {
-              await greenhouseDetail(c, http);
-            } catch {
-              // The listing is still real without its description.
-            }
-          }),
-        ),
-    );
-    return kept.map(toRawJob);
+    return perBoard.flat().map(toRawJob);
   },
 };

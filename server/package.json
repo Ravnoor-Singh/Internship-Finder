@@ -10,6 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:live": "tsx scripts/live-sources.ts",
+    "bench:search": "tsx scripts/bench-search.ts",
     "audit:duplicates": "tsx scripts/audit-duplicate-jobs.ts",
     "backfill:identities": "tsx scripts/backfill-job-identities.ts"
   },
