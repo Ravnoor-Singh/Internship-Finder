@@ -1,7 +1,9 @@
 """Polite HTTP access to one allowlisted website, using Scrapling's plain HTTP fetcher."""
 
 import asyncio
+import ipaddress
 import random
+import socket
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import NamedTuple
@@ -18,6 +20,7 @@ REQUEST_TIMEOUT_SEC = 10
 MAX_BYTES = 3 * 1024 * 1024
 MIN_DELAY_SEC = 1.0
 MAX_REDIRECTS = 3
+NAT64 = ipaddress.ip_network("64:ff9b::/96")  # carries an IPv4 address in its last 32 bits
 CHALLENGE_MARKERS = (b"Just a moment...", b"cf-challenge", b"g-recaptcha", b"h-captcha")
 
 
@@ -33,11 +36,25 @@ class Page(NamedTuple):
     body: bytes
 
 
+async def refuse_private_address(host: str) -> None:
+    """Stops a crawl whose allowlisted name points inside our network (loopback, private, link-local, cloud metadata)."""
+    # shortcut: the client resolves the name again; fine for a fixed allowlist over verified HTTPS, pin the address if hosts ever become configurable.
+    found = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    for *_, address in found:
+        ip = ipaddress.ip_address(address[0].split("%")[0])
+        if ip in NAT64:
+            ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
+            raise SourceError("blocked", f"{host} points to a non-public address")
+
+
 Transport = Callable[[str], Awaitable[Page]]
 
 
 async def scrapling_get(url: str) -> Page:
     """One GET with our own User-Agent: no browser impersonation, no stealth headers, no proxy."""
+    await refuse_private_address(urlsplit(url).hostname or "")
     async with FetcherSession(
         impersonate=None,
         stealthy_headers=False,
@@ -97,7 +114,9 @@ class Site:
             try:
                 page = await self._once(url)
                 transient = page.status >= 500 and "cf-mitigated" not in page.headers
-            except SourceError:
+            except SourceError as err:
+                if err.failure.code == "blocked":
+                    raise  # a refusal, not a hiccup
                 page, transient = None, True
             if transient:
                 backoff = self._delay * random.uniform(1, 2)

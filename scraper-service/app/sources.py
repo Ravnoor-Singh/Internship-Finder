@@ -1,7 +1,7 @@
 """
 The allowlist: every website this service may read, and how to read it.
 
-A site is added only after its Terms and robots.txt were checked (docs/SOURCES.md).
+A site is added only after its Terms and robots.txt were checked (docs/source-compliance-matrix.md).
 Both boards are small, so each crawl reads the whole list of internships.
 """
 

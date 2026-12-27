@@ -4,6 +4,7 @@ import asyncio
 import time
 from datetime import timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -120,6 +121,50 @@ def test_failures_are_classified_and_not_hammered(routes, code):
     assert scrape(c)["cached"] and len(web.calls) == calls  # paused after a failure
 
 
+@pytest.mark.parametrize(
+    "address, public",
+    [("127.0.0.1", False), ("10.0.0.5", False), ("192.168.1.1", False), ("169.254.169.254", False), ("100.64.0.1", False), ("0.0.0.0", False), ("::1", False), ("fe80::1%eth0", False), ("fd00::1", False), ("::ffff:10.0.0.5", False), ("64:ff9b::a9fe:a9fe", False), ("64:ff9b::9765:df", True), ("151.101.0.223", True), ("2a04:4e42::223", True)],
+)
+def test_a_name_pointing_inside_our_network_is_never_contacted(monkeypatch, address, public):
+    opened = []
+
+    class Session:
+        def __init__(self, **options):
+            opened.append(options)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def get(self, url):
+            return SimpleNamespace(status=200, headers={"Server": "x"}, body=b"ok")
+
+    async def run():
+        async def resolve(host, port, **_):
+            return [(0, 0, 0, "", ("151.101.0.223", port)), (0, 0, 0, "", (address, port))]
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+        return await fetch.scrapling_get("https://hasjob.co/")
+
+    monkeypatch.setattr(fetch, "FetcherSession", Session)
+    if public:
+        assert asyncio.run(run()).body == b"ok"
+        # Polite and recognisable: our own name, no disguise, no proxy.
+        assert opened[0]["headers"]["User-Agent"].startswith("InternshipFinder/") and opened[0]["impersonate"] is None
+        assert opened[0]["stealthy_headers"] is False and "proxy" not in opened[0]
+    else:
+        with pytest.raises(SourceError) as err:
+            asyncio.run(run())
+        assert err.value.failure.code == "blocked" and not opened
+
+
+def test_a_private_address_is_refused_at_once_not_retried():
+    web = FakeWeb({"https://hasjob.co/robots.txt": SourceError("blocked", "hasjob.co points to a non-public address")})
+    assert scrape(client(web))["error"]["code"] == "blocked" and len(web.calls) == 1
+
+
 def test_a_transient_error_is_retried_once():
     web = FakeWeb({"https://hasjob.co/?t=intern": [Page(502, {}, b""), html("hasjob_list.html")]})
     assert scrape(client(web))["ok"]
@@ -210,6 +255,13 @@ def test_only_the_backend_gets_in():
     assert web.calls == []
     with pytest.raises(RuntimeError):
         create_app("short")
+
+
+@pytest.mark.parametrize("key", ["internshala", "linkedin", "indeed", "glassdoor", "hiringcafe", "wellfound", "ycombinator", "welcometothejungle", "handshake", "aicte", "startupjobs"])
+def test_restricted_sites_are_not_scrapable_at_all(key):
+    web = FakeWeb()
+    assert client(web).post(f"/v1/scrape/{key}", json={}, headers=AUTH).status_code == 404
+    assert web.calls == [] and {s.host for s in sources.SOURCES.values()} == {"hasjob.co", "www.python.org"}
 
 
 def test_input_is_validated():
