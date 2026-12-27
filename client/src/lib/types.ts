@@ -158,6 +158,12 @@ export interface SourceInfo {
   lastError?: string;
   lastErrorKind?: string;
   lastCount: number;
+  /** How many of them were internships. */
+  lastInternships?: number;
+  /** The last answer was reused from a cache. */
+  lastCached?: boolean;
+  /** The last answer left some listings out. */
+  lastPartial?: boolean;
   lastDurationMs?: number;
   /** Until then searches reuse the last answer instead of asking the source again. */
   freshUntil?: string;
@@ -182,13 +188,34 @@ export interface SourceTestResult {
   name: string;
   status: SourceStatus;
   note: string;
+  /** Usable listings that fit the test query. */
   count: number;
+  /** Listings the source returned in total, when it says so. */
+  parsed?: number;
   internships?: number;
   durationMs: number;
-  samples: { title: string; company: string; applyUrl: string }[];
+  checkedAt: string;
+  /** The answer was reused from a cache; the source was not asked now. */
+  cached?: boolean;
+  /** When the source itself was read, for sources that say so. */
+  readAt?: string;
+  partial?: boolean;
+  samples: { title: string; company: string; location?: string; applyUrl: string }[];
   error?: string;
-  /** Link-only sources: their generated search links, checked without calling the site. */
+  errorCode?: string;
+  /** Link-only sites: the recorded decision. No request was sent. */
+  policyCheck?: { decision: SourceStatus; url: string; checkedOn: string; needed: string };
+  /** Link-only sites: their homepage and search links, checked without calling the site. */
   linkCheck?: { total: number; valid: number; invalid: string[] };
+}
+
+/** "Refresh sources": every source counted once. */
+export interface SourceTestSummary {
+  withListings: number;
+  empty: number;
+  failed: number;
+  needsConfiguration: number;
+  policyOnly: number;
 }
 
 export interface ResumeAnalysis {

@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ExternalLink, KeyRound, PlugZap, RefreshCw } from 'lucide-react';
+import { ExternalLink, KeyRound, PlugZap, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
-import type { SourceInfo, SourceStatus, SourceTestResult } from '../lib/types';
+import type { SourceInfo, SourceStatus, SourceTestResult, SourceTestSummary } from '../lib/types';
 import { timeAgo } from '../lib/format';
 import { Button, Card, ErrorState, PageHeader, PageSkeleton } from '../components/ui';
 import { useSources } from '../hooks/useSources';
@@ -35,6 +35,56 @@ function CheckTimes({ s }: { s: SourceInfo }) {
   );
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The numbers of the last request that worked. An empty answer is a working connection, not a missing number. */
+function LastResults({ s }: { s: SourceInfo }) {
+  if (!s.runnable || !s.lastRunAt || s.lastStatus !== 'ok') return <span className="text-zinc-400">—</span>;
+  return (
+    <>
+      {s.lastCount ? plural(s.lastCount, 'listing') : 'Connected — no matching listings'}
+      {s.lastCount > 0 && s.lastInternships !== undefined && <p className="text-xs text-zinc-500">{plural(s.lastInternships, 'internship')} among them</p>}
+      <p className="text-xs text-zinc-400">
+        {[s.lastDurationMs !== undefined && `in ${(s.lastDurationMs / 1000).toFixed(1)}s`, s.lastCached && 'saved answer reused', s.lastPartial && 'partial list'].filter(Boolean).join(' · ')}
+      </p>
+    </>
+  );
+}
+
+/** What the last test in this visit returned. Only a real, successful request has samples. */
+function TestDetails({ r }: { r: SourceTestResult }) {
+  if (r.error || r.policyCheck) return null;
+  return (
+    <>
+      {r.parsed !== undefined && r.parsed > r.count && <p className="mt-1 text-xs text-zinc-500">{plural(r.parsed, 'listing')} read; {r.count} fit the test search</p>}
+      {r.cached && <p className="mt-1 text-xs text-zinc-500">Saved answer reused{r.readAt ? `; site read ${timeAgo(r.readAt)}` : '; the source was not asked again'}</p>}
+      {r.samples.length > 0 && (
+        <ul className="mt-1 max-w-[240px] space-y-1 text-xs text-zinc-500" aria-label={`Sample listings from ${r.name}`}>
+          {r.samples.map((x) => (
+            <li key={x.applyUrl}>
+              <a href={x.applyUrl} target="_blank" rel="noopener noreferrer" className="link">{x.title}</a> · {x.company}{x.location && ` · ${x.location}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function PolicyResult({ r }: { r: SourceTestResult }) {
+  if (!r.policyCheck) return null;
+  return (
+    <div className="mt-2 w-60 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs text-zinc-600">
+      <p className="font-medium text-zinc-800">Policy check only — no scrape request was sent</p>
+      <p className="mt-1">
+        Decision: {SOURCE_STATUS[r.policyCheck.decision].label}, from <a href={r.policyCheck.url} target="_blank" rel="noopener noreferrer" className="link underline">the site’s own rules</a> (read on {r.policyCheck.checkedOn}).
+      </p>
+      <p className="mt-1">To import automatically: {r.policyCheck.needed}</p>
+      {r.linkCheck && <p className="mt-1">{r.error ?? `All ${r.linkCheck.total} links to the site are valid.`} You can add a listing from there with Import job.</p>}
+    </div>
+  );
+}
+
 const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'structure_changed', 'error', 'unavailable', 'needs_key', 'not_permitted', 'external', 'needs_authorization', 'login_required', 'robots_disallowed', 'terms_restricted'];
 
 export default function Sources() {
@@ -46,11 +96,18 @@ export default function Sources() {
 
   const testOne = useMutation({
     mutationFn: async (key: string) => (await api.post<{ result: SourceTestResult }>(`/sources/${key}/test`, undefined, { timeout: 120_000 })).data.result,
-    onMutate: (key) => setTesting(key),
+    onMutate: (key) => {
+      setTesting(key);
+      // An older result must not look like the outcome of this test.
+      setResults(({ [key]: _old, ...rest }) => rest);
+    },
     onSuccess: (r) => {
       setResults((prev) => ({ ...prev, [r.key]: r }));
       if (r.error) toast.error(`${r.name}: ${r.error}`);
-      else toast.success(`${r.name}: ${r.count} listing${r.count === 1 ? '' : 's'} in ${(r.durationMs / 1000).toFixed(1)}s`);
+      else if (r.policyCheck) toast.info(`${r.name}: ${SOURCE_STATUS[r.status].label}. Policy check only — no scrape request was sent.`);
+      else if (r.status === 'needs_key') toast.warning(`${r.name}: ${r.note}`);
+      else if (!r.count) toast.info(`${r.name}: Connected — no matching listings`);
+      else toast.success(`${r.name}: ${plural(r.count, 'listing')} in ${(r.durationMs / 1000).toFixed(1)}s`);
     },
     onError: (e) => toast.error(errorMessage(e)),
     onSettled: () => {
@@ -60,13 +117,9 @@ export default function Sources() {
   });
 
   const testAll = useMutation({
-    mutationFn: async () => (await api.post<{ results: SourceTestResult[] }>('/sources/test', undefined, { timeout: 180_000 })).data.results,
-    onSuccess: (rs) => {
-      setResults(Object.fromEntries(rs.map((r) => [r.key, r])));
-      const ok = rs.filter((r) => r.status === 'searchable').length;
-      const tried = rs.filter((r) => r.status !== 'needs_key').length;
-      toast.success(`Tested ${tried} source${tried === 1 ? '' : 's'}: ${ok} returned listings.`);
-    },
+    mutationFn: async () => (await api.post<{ results: SourceTestResult[]; summary: SourceTestSummary }>('/sources/test', undefined, { timeout: 180_000 })).data,
+    onMutate: () => setResults({}),
+    onSuccess: ({ results: rs }) => setResults(Object.fromEntries(rs.map((r) => [r.key, r]))),
     onError: (e) => toast.error(errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: ['sources'] }),
   });
@@ -83,7 +136,7 @@ export default function Sources() {
         title="Job sources"
         description="Which websites return real listings right now. Listings come from free official APIs, public feeds and job boards that permit automated reading. Sites that need a login, or allow none of these, get search links you open yourself; their listings are not imported. We never bypass logins or anti-bot protection."
         actions={
-          <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} onClick={() => testAll.mutate()}>
+          <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} disabled={testing !== null} onClick={() => testAll.mutate()}>
             {testAll.isPending ? 'Testing sources…' : 'Refresh sources'}
           </Button>
         }
@@ -96,6 +149,15 @@ export default function Sources() {
             <p className="mt-1 text-xl font-semibold tabular-nums">{counts[s]}</p>
           </Card>
         ))}
+      </div>
+
+      <div role="status">
+        {testAll.data && !testAll.isPending && (
+          <Card className="mb-6 p-3.5 text-sm text-zinc-700">
+            <span className="font-medium text-zinc-900">Refresh finished:</span> {testAll.data.summary.withListings} returned listings, {testAll.data.summary.empty} connected with no matching listings, {testAll.data.summary.failed} failed.
+            {' '}Not tested: {testAll.data.summary.policyOnly} because of site policy, {testAll.data.summary.needsConfiguration} not set up on this server.
+          </Card>
+        )}
       </div>
 
       {q.isLoading && <PageSkeleton rows={3} />}
@@ -117,8 +179,8 @@ export default function Sources() {
               <tbody className="divide-y divide-zinc-100">
                 {sorted.map((s) => {
                   const r = results[s.key];
-                  // Link-only sources have nothing to test: their row shows the search links themselves.
-                  const canTest = s.mode !== 'external' && s.status !== 'needs_key';
+                  // Link-only sites are never contacted: their button shows the recorded policy.
+                  const external = s.mode === 'external';
                   return (
                     <tr key={s.key} className="align-top">
                       <td className="px-4 py-3">
@@ -147,37 +209,36 @@ export default function Sources() {
                         <CheckTimes s={s} />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
-                        {s.mode === 'external' ? (
-                          <ul className="max-w-[240px] space-y-1 text-xs">
-                            {s.externalLinks.slice(0, 3).map((l) => (
-                              <li key={l.url}>
-                                <a href={l.url} target="_blank" rel="noopener noreferrer" className="link">{l.label}</a>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : s.lastRunAt && s.lastStatus === 'ok' ? <>{s.lastCount}{s.lastDurationMs !== undefined && <span className="block whitespace-nowrap text-xs text-zinc-400">in {(s.lastDurationMs / 1000).toFixed(1)}s</span>}</> : <span className="text-zinc-400">—</span>}
-                        {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
-                        {r?.samples.length ? (
-                          <ul className="mt-1 max-w-[220px] space-y-0.5 text-xs text-zinc-500">
-                            {r.samples.map((x) => (
-                              <li key={x.applyUrl} className="truncate">
-                                <a href={x.applyUrl} target="_blank" rel="noopener noreferrer" className="hover:text-brand-700 hover:underline">{x.title}</a> · {x.company}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
+                        {external ? (
+                          <>
+                            <ul className="max-w-[240px] space-y-1 text-xs">
+                              {s.externalLinks.slice(0, 3).map((l) => (
+                                <li key={l.url}>
+                                  <a href={l.url} target="_blank" rel="noopener noreferrer" className="link">{l.label}</a>
+                                </li>
+                              ))}
+                            </ul>
+                            {r && <PolicyResult r={r} />}
+                          </>
+                        ) : (
+                          <>
+                            <LastResults s={s} />
+                            {r && <TestDetails r={r} />}
+                          </>
+                        )}
                       </td>
                       <td className="space-y-1.5 px-4 py-3 text-right">
-                        {canTest && (
+                        {(external || s.runnable) && (
                           <Button
                             size="sm"
                             variant="secondary"
-                            icon={<PlugZap className="size-3.5" />}
+                            icon={external ? <ShieldCheck className="size-3.5" /> : <PlugZap className="size-3.5" />}
+                            aria-label={`${external ? 'Check access status' : 'Test connection'}: ${s.name}`}
                             loading={testing === s.key}
                             disabled={testAll.isPending || (testing !== null && testing !== s.key)}
                             onClick={() => testOne.mutate(s.key)}
                           >
-                            Test connection
+                            {external ? 'Check access status' : 'Test connection'}
                           </Button>
                         )}
                         {/* Opens the source's own search for the user's roles (its first prepared search link). */}
@@ -200,7 +261,7 @@ export default function Sources() {
       )}
       <p className="mt-4 text-xs text-zinc-500">
         "Test connection" sends one real request with a broad internship query ("Software Engineer Intern") and records the result. A source is only marked Searchable after it has
-        returned real listings. Sites that don't allow automated reading show search links instead: open one, then add a listing you like with Import job. Provider responses are cached for 1–6 hours to
+        returned real listings. "Check access status" shows why a site is not read automatically, without contacting it: open one of its search links, then add a listing you like with Import job. Provider responses are cached for 1–6 hours to
         respect rate limits.
       </p>
     </div>
