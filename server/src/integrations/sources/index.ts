@@ -6,6 +6,7 @@ import { weworkremotely } from './weworkremotely.js';
 import { simplify } from './simplify.js';
 import { companyboards } from './companyboards.js';
 import { externalSources } from './external.js';
+import { scrapedSources } from './scrapling.js';
 
 /**
  * Every source is an independent adapter. To add a website, write an adapter
@@ -18,6 +19,8 @@ export const ADAPTERS: SourceAdapter[] = [
   companyboards,
   remotive,
   remoteok,
+  // Public pages that permit automated reading (needs the Scrapling service).
+  ...scrapedSources,
   ...externalSources,
 ];
 

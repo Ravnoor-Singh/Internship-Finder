@@ -58,7 +58,8 @@ export function parseStipend(raw: string | undefined | null, fallbackCurrency?: 
   if (/not disclosed|undisclosed|competitive|negotiable|performance based|doe\b/i.test(text) && !/\d/.test(text)) {
     return { period: 'unknown', disclosed: false, unpaid: false, raw: text };
   }
-  const nums = [...text.matchAll(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|m|l|lakhs?|lpa)?\b/gi)]
+  // "for 6 months" is a duration, not an amount.
+  const nums = [...text.matchAll(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|m|l|lakhs?|lpa)?\b(?!\s*-?\s*(?:months|weeks|days|years|month internship))/gi)]
     .map((m) => toNumber(m[1], m[2]))
     .filter((n) => n > 0 && n < 50_000_000);
   if (!nums.length) return { period: 'unknown', disclosed: false, unpaid: false, raw: text };

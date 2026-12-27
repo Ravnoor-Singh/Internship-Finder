@@ -1,18 +1,17 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Shared cache of paid / quota-limited provider responses (e.g. SerpApi), so a
- * repeated identical search is answered from the database instead of spending
- * quota again. Survives serverless cold starts, unlike the in-memory HTTP cache.
+ * Job-source responses shared by all instances (see services/sharedCache.ts), so
+ * a source is asked once per cache period. Only public listings, never user data.
+ * Survives serverless cold starts, unlike the in-memory HTTP cache.
  * MongoDB removes entries automatically once `expiresAt` has passed.
  */
 const apiCacheSchema = new Schema(
   {
-    /** Provider plus a hash of the request parameters (never includes an API key). */
+    /** Hash of the request (method, URL, body), or that key prefixed with "lock:". */
     key: { type: String, required: true, unique: true },
     provider: { type: String, required: true },
-    /** Human-readable description of the request, for debugging (no secrets). */
-    label: String,
+    /** The response, gzipped and base64-encoded. */
     body: { type: String, required: true },
     /** Lock documents only: the random token of the request that holds the lock. */
     owner: String,

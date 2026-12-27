@@ -271,10 +271,11 @@ export const companyboards: SourceAdapter = {
     'Official public job-board APIs of Greenhouse, Lever and Ashby; no login or scraping. Only internship and new-grad roles are kept, and each links to the company’s own application page. Companies are set with COMPANY_BOARDS. Cached for 6 hours.',
   regions: ['Worldwide'],
   internshipFocused: true,
+  cacheSec: CACHE,
   isConfigured: () => boards().length > 0,
   async search(q, { http }) {
     const list = boards();
-    const limit = pLimit(6);
+    const limit = pLimit(12);
     const failures: string[] = [];
     const perBoard = await Promise.all(
       list.map((b) =>
@@ -292,7 +293,7 @@ export const companyboards: SourceAdapter = {
     if (failures.length) logger.warn(`Company boards skipped: ${failures.join('; ')}`);
     if (failures.length === list.length && list.length) throw new Error(`All ${list.length} company boards failed to load`);
 
-    const details = pLimit(4);
+    const details = pLimit(8);
     const kept = perBoard.flatMap((jobs) => jobs.filter((c) => c.needsDetail).slice(0, MAX_DETAILS_PER_BOARD).concat(jobs.filter((c) => !c.needsDetail)));
     await Promise.all(
       kept

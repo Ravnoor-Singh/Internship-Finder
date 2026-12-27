@@ -9,3 +9,8 @@ server/storage/
 server/.data/
 *.log
 coverage/
+
+# Python (scraper-service)
+.venv/
+__pycache__/
+.pytest_cache/

@@ -12,11 +12,11 @@ const TTL = 12 * 3600 * 1000;
 export async function loadRates(http: HttpClient = defaultHttp): Promise<typeof rates> {
   if (rates && Date.now() - rates.at < TTL) return rates;
   try {
-    const d = await http.getJson<{ rates: Record<string, number> }>('https://api.frankfurter.dev/v1/latest?base=USD', { timeoutMs: 10000 });
+    const d = await http.getJson<{ rates: Record<string, number> }>('https://api.frankfurter.dev/v1/latest?base=USD', { timeoutMs: 10000, cacheTtlSec: TTL / 1000 });
     rates = { base: 'USD', at: Date.now(), values: { USD: 1, ...d.rates }, source: 'ECB (frankfurter.dev)' };
   } catch {
     try {
-      const d = await http.getJson<{ result: string; rates: Record<string, number> }>('https://open.er-api.com/v6/latest/USD', { timeoutMs: 10000 });
+      const d = await http.getJson<{ result: string; rates: Record<string, number> }>('https://open.er-api.com/v6/latest/USD', { timeoutMs: 10000, cacheTtlSec: TTL / 1000 });
       if (d.result !== 'success') throw new Error('bad response');
       rates = { base: 'USD', at: Date.now(), values: d.rates, source: 'open.er-api.com' };
     } catch (err) {

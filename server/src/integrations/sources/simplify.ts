@@ -42,6 +42,7 @@ export const simplify: SourceAdapter = {
     'Reads the public listings.json files from the SimplifyJobs GitHub repositories (configurable with SIMPLIFY_REPOS). Only active listings are used; each links to the original employer application page. Cached for 6 hours.',
   regions: ['United States', 'Canada', 'Remote'],
   internshipFocused: true,
+  cacheSec: 6 * 3600,
   isConfigured: () => repos().length > 0,
   async search(q, { http }) {
     const out: RawJob[] = [];

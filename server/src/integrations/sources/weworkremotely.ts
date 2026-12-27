@@ -31,6 +31,7 @@ export const weworkremotely: SourceAdapter = {
   description: 'Remote jobs from the official We Work Remotely RSS feeds.',
   accessNotes: 'Public RSS feeds published by We Work Remotely. Each result links to the original listing. Cached for 1 hour and filtered locally.',
   regions: ['Remote'],
+  cacheSec: 3600,
   isConfigured: () => true,
   async search(q, { http }) {
     const out: RawJob[] = [];

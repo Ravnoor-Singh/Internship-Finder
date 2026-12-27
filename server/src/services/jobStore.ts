@@ -1,3 +1,4 @@
+import pLimit from 'p-limit';
 import { Types } from 'mongoose';
 import { Job, JobIdentity, type JobDoc } from '../models/index.js';
 import type { RawJob } from '../integrations/sources/types.js';
@@ -300,6 +301,134 @@ async function upsertNormalised(n: ReturnType<typeof normaliseRaw>, sourceKey: s
     return { job, created: true };
   }
   throw new Error('Could not store the listing: another instance kept it busy');
+}
+
+/** Bulk stores run one after another in this instance, so two sources cannot both miss each other's new job. */
+const bulkQueue = pLimit(1);
+
+/**
+ * Stores many listings of one source with a handful of database round trips
+ * (instead of several per listing) and returns the ids of their jobs. The rules
+ * are those of upsertJob: identity keys, then id, link and company+title
+ * evidence. Listings another instance is storing at the same moment go through
+ * upsertJob, which waits for it.
+ */
+export function upsertJobs(raws: RawJob[], sourceKey: string, sourceName: string): Promise<string[]> {
+  return bulkQueue(() => storeBatch(raws, sourceKey, sourceName));
+}
+
+async function storeBatch(raws: RawJob[], sourceKey: string, sourceName: string): Promise<string[]> {
+  const usable = raws.filter((r) => r.title?.trim() && r.company?.trim() && !listingUrlProblem(r.applyUrl));
+  if (usable.length < raws.length) logger.info(`Skipped ${raws.length - usable.length} ${sourceKey} listings without a title, company or usable link`);
+  const items = usable.map((raw) => ({ raw, n: normaliseRaw(raw, sourceKey, sourceName) }));
+  if (!items.length) return [];
+
+  const claims = await JobIdentity.find({ key: { $in: items.flatMap((i) => identityKeys(i.n)) } }).lean();
+  const claimed = new Map(claims.map((c) => [c.key, String(c.job)]));
+  const [owned, similar] = await Promise.all([
+    Job.find({ _id: { $in: claims.map((c) => c.job) } }),
+    Job.find({
+      $and: [
+        SHARED_JOB,
+        {
+          $or: [
+            { canonicalUrl: { $in: items.map((i) => i.n.canonicalUrl) } },
+            { fingerprint: { $in: items.map((i) => i.n.fingerprint) } },
+            { sources: { $elemMatch: { source: sourceKey, externalId: { $in: items.map((i) => i.n.sourceRef.externalId) } } } },
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  const byId = new Map<string, JobDoc>();
+  const byListing = new Map<string, JobDoc>();
+  const byUrl = new Map<string, JobDoc>();
+  const byFingerprint = new Map<string, JobDoc[]>();
+  const index = (job: JobDoc) => {
+    byId.set(String(job._id), job);
+    for (const s of job.sources) if (s.source === sourceKey && s.externalId) byListing.set(s.externalId, job);
+    if (job.canonicalUrl && !byUrl.has(job.canonicalUrl)) byUrl.set(job.canonicalUrl, job);
+    byFingerprint.set(job.fingerprint, [...(byFingerprint.get(job.fingerprint) ?? []), job]);
+  };
+  for (const job of [...owned, ...similar]) if (!byId.has(String(job._id)) && !isPrivateImport(job)) index(job);
+
+  const ids = new Set<string>();
+  const oneByOne: RawJob[] = [];
+  const keysOf = new Map<string, { job: JobDoc; raw: RawJob }>();
+  const now = new Date();
+  for (const { raw, n } of items) {
+    const keys = identityKeys(n);
+    const owner = keys.map((k) => claimed.get(k)).find(Boolean);
+    if (owner && !byId.has(owner)) {
+      oneByOne.push(raw); // claimed by an instance that has not stored it yet, a crashed one, or a private import
+      continue;
+    }
+    let job =
+      (owner && byId.get(owner)) ||
+      byListing.get(n.sourceRef.externalId) ||
+      byUrl.get(n.canonicalUrl) ||
+      byFingerprint.get(n.fingerprint)?.find((c) => sameCompanyTitleIsSamePosting(c, n));
+    if (job) applyListing(job, n);
+    else {
+      const { sourceRef, ...fields } = n;
+      job = new Job({ ...fields, primarySource: sourceKey, sources: [{ ...sourceRef, firstSeenAt: now, lastSeenAt: now }], lastSeenAt: now });
+      index(job);
+    }
+    for (const k of keys) if (!claimed.has(k)) keysOf.set(k, { job, raw });
+    ids.add(String(job._id));
+  }
+
+  // Claim the new keys first; the unique index lets only one instance win each. Jobs that lose go one by one.
+  const lost = new Set<string>();
+  if (keysOf.size) {
+    try {
+      await JobIdentity.insertMany([...keysOf].map(([key, { job }]) => ({ key, job: job._id, state: 'pending', claimedAt: now })), { ordered: false });
+    } catch (err) {
+      const failed = (err as { writeErrors?: { index: number }[] }).writeErrors;
+      if (!isDuplicateKey(err) || !failed) throw err;
+      const entries = [...keysOf.values()];
+      for (const f of failed) {
+        const { job, raw } = entries[f.index];
+        if (!job.isNew || lost.has(String(job._id))) continue;
+        lost.add(String(job._id));
+        ids.delete(String(job._id));
+        oneByOne.push(raw);
+      }
+      if (lost.size) await JobIdentity.deleteMany({ job: { $in: [...lost] }, state: 'pending' });
+    }
+  }
+  const changed = [...byId.values()].filter((j) => ids.has(String(j._id)) && !lost.has(String(j._id)) && (j.isNew || j.isModified()));
+  try {
+    const fresh = changed.filter((j) => j.isNew);
+    if (fresh.length) await Job.insertMany(fresh, { ordered: false });
+    const known = changed.filter((j) => !fresh.includes(j));
+    if (known.length) {
+      await Job.bulkSave(known).catch(async () => {
+        // Another instance changed one of them meanwhile: merge each on its own, which retries.
+        for (const { raw } of items) if (known.some((j) => j.canonicalUrl === canonicalizeUrl(cleanListingUrl(raw.applyUrl)))) oneByOne.push(raw);
+      });
+    }
+  } catch (err) {
+    await JobIdentity.deleteMany({ job: { $in: changed.map((j) => j._id) }, state: 'pending' });
+    throw err;
+  }
+  if (keysOf.size) await JobIdentity.updateMany({ job: { $in: [...ids] }, state: 'pending' }, { $set: { state: 'bound' } });
+
+  const limit = pLimit(8);
+  await Promise.all(
+    oneByOne.map((raw) =>
+      limit(async () => {
+        try {
+          const r = await upsertJob(raw, sourceKey, sourceName);
+          if (r) ids.add(String(r.job._id));
+        } catch (err) {
+          logger.warn(`Skipping a ${sourceKey} listing: ${(err as Error).message}`);
+        }
+      }),
+    ),
+  );
+  return [...ids];
 }
 
 /** Adds the listing's source to a job and fills gaps; retried if another instance saved the job meanwhile. */

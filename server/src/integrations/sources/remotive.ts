@@ -28,6 +28,7 @@ export const remotive: SourceAdapter = {
   accessNotes:
     'Official public API. Terms require linking back to the Remotive listing and naming Remotive as the source; results are cached for 6 hours (Remotive asks for at most ~4 requests a day). Listings are delayed 24h by Remotive.',
   regions: ['Remote'],
+  cacheSec: 6 * 3600,
   isConfigured: () => true,
   async search(q, { http }) {
     const terms = allPhrases(searchPhrases(q)).slice(0, 3);

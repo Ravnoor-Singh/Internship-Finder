@@ -46,22 +46,12 @@ export interface SearchQuery {
   rolesFromUser?: boolean;
 }
 
-/** What a provider searched for one user search, and what it left out (budget or unsupported). */
-export interface SearchCoverage {
-  searched: string[];
-  skipped: string[];
-  unsupported: string[];
-  /** Searches that ran but failed at the provider (their listings are missing; the others are kept). */
-  failed?: { query: string; reason: string }[];
-}
-
 export interface SourceContext {
   http: HttpClient;
-  /** Receives the provider's search coverage, when the caller wants it (search runs do). */
-  report?: (coverage: SearchCoverage) => void;
 }
 
-export type SourceMode = 'api' | 'feed' | 'external';
+/** `scrape`: public pages read by the Scrapling service, only where the site allows it. */
+export type SourceMode = 'api' | 'feed' | 'scrape' | 'external';
 
 export interface ExternalLink {
   label: string;
@@ -86,6 +76,8 @@ export interface SourceAdapter {
   /** How it is accessed, when the mode alone does not say it (e.g. "Aggregator API"). */
   method?: string;
   internshipFocused?: boolean;
+  /** How long the source's answers are reused, in seconds. */
+  cacheSec?: number;
   isConfigured(): boolean;
   search?(q: SearchQuery, ctx: SourceContext): Promise<RawJob[]>;
   externalLinks?(q: SearchQuery): ExternalLink[];

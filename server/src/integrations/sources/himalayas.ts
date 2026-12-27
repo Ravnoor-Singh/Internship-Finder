@@ -1,3 +1,4 @@
+import pLimit from 'p-limit';
 import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferExperienceLevel, looksLikeInternship, parseDate, type Period } from '../../utils/jobParse.js';
@@ -25,6 +26,10 @@ interface HimalayasJob {
   guid: string;
 }
 
+const CACHE_SEC = 2 * 3600;
+const PAGE_SIZE = 20;
+const MAX_INTERN_PAGES = 9;
+
 const PERIODS: Record<string, Period> = { annual: 'year', yearly: 'year', monthly: 'month', hourly: 'hour', weekly: 'week' };
 
 export const himalayas: SourceAdapter = {
@@ -35,19 +40,29 @@ export const himalayas: SourceAdapter = {
   description: 'Remote jobs (including internships) from the public Himalayas job search API.',
   accessNotes: 'Official public jobs API (/jobs/api/search). Results link to the original Himalayas listing. Cached for 2 hours.',
   regions: ['Remote'],
+  cacheSec: CACHE_SEC,
   isConfigured: () => true,
   async search(q, { http }) {
-    const terms = [...new Set([...allPhrases(searchPhrases(q)).slice(0, 3), ...(q.internshipFocus ? ['intern'] : [])])];
+    const get = (params: Record<string, string>) =>
+      http.getJson<{ jobs?: HimalayasJob[]; totalCount?: number }>(`https://himalayas.app/jobs/api/search?${new URLSearchParams(params)}`, { cacheTtlSec: CACHE_SEC });
+    const limit = pLimit(3);
+    const searches = allPhrases(searchPhrases(q)).slice(0, 3).map((phrase) => limit(async () => (await get({ q: phrase })).jobs ?? []));
+    if (q.internshipFocus) {
+      // The API's own internship filter, for people in the user's countries (it includes worldwide roles).
+      for (const country of q.countries.length ? q.countries.slice(0, 2) : [undefined]) {
+        const intern = { employment_type: 'Intern', ...(country ? { country } : {}) };
+        searches.push(
+          limit(() => get(intern)).then(async (first) => {
+            const pages = Math.min(Math.ceil((first.totalCount ?? 0) / PAGE_SIZE), MAX_INTERN_PAGES);
+            const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => limit(() => get({ ...intern, page: String(i + 2) }))));
+            return [first, ...rest].flatMap((d) => d.jobs ?? []);
+          }),
+        );
+      }
+    }
     const seen = new Set<string>();
     const out: RawJob[] = [];
-    for (const term of terms) {
-      for (const page of [1, 2]) {
-        const data = await http.getJson<{ jobs: HimalayasJob[] }>(
-          `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(term)}&page=${page}`,
-          { cacheTtlSec: 2 * 3600 },
-        );
-        const jobs = data.jobs ?? [];
-        for (const j of jobs) {
+    for (const j of (await Promise.all(searches)).flat()) {
           if (seen.has(j.guid)) continue;
           seen.add(j.guid);
           if (!isRelevant(q, j.title, j.categories, j.excerpt)) continue;
@@ -89,9 +104,6 @@ export const himalayas: SourceAdapter = {
             sourceUrl: j.guid,
           });
         }
-        if (jobs.length < 20) break;
-      }
-    }
     return out;
   },
 };

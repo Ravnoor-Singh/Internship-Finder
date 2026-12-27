@@ -30,6 +30,7 @@ export const remoteok: SourceAdapter = {
   accessNotes:
     'Official public JSON API. Terms require a followed link back to the Remote OK listing and naming Remote OK as the source. Feed is cached for 2 hours and filtered locally.',
   regions: ['Remote'],
+  cacheSec: 2 * 3600,
   isConfigured: () => true,
   async search(q, { http }) {
     const data = await http.getJson<RemoteOkJob[]>('https://remoteok.com/api', { cacheTtlSec: 2 * 3600 });

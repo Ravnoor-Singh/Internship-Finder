@@ -69,6 +69,8 @@ const jobSchema = new Schema(
   { timestamps: true },
 );
 
+// Recent internships shown at once while a search runs (services/searchService.ts).
+jobSchema.index({ isInternship: 1, lastSeenAt: -1 });
 jobSchema.index({ 'sources.source': 1, 'sources.externalId': 1 });
 
 export type JobData = InferSchemaType<typeof jobSchema>;

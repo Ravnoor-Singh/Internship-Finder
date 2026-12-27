@@ -1,19 +1,20 @@
 import pLimit from 'p-limit';
 import type { Types } from 'mongoose';
 import { ADAPTERS, activeSourceKeys, getAdapter } from '../integrations/sources/index.js';
-import type { SearchCoverage, SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
-import { Job, JobMatch, SearchHistory } from '../models/index.js';
+import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
+import { Job, JobMatch, JobSource, SearchHistory } from '../models/index.js';
 import { http } from '../utils/http.js';
 import { logger } from '../utils/logger.js';
 import { runInBackground } from '../utils/background.js';
-import { upsertJob } from './jobStore.js';
+import { SHARED_JOB, upsertJobs } from './jobStore.js';
+import { escapeRegex } from '../utils/text.js';
 import { matchJob, type MatchPreferences, type MatchProfile } from './matchingService.js';
 import { buildSearchQuery } from './queryBuilder.js';
 import { loadMatchContext } from './userContext.js';
 import { loadRates } from './fxService.js';
 import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
-import { SOURCE_TIMEOUT_MS, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
+import { SOURCE_TIMEOUT_MS, UNAVAILABLE_AFTER, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
 
 const running = new Set<string>(); // userIds with a search in progress in this instance
 
@@ -111,7 +112,7 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
       mode: a.mode,
       status: a.mode === 'external' ? 'external' : missingCredentials(a).length ? 'skipped' : 'pending',
       error: missingCredentials(a).length
-        ? `Not searched: needs ${missingCredentials(a).join(' and ')} in server/.env${a.externalLinks ? '. Search links were added instead.' : ''}`
+        ? `Not set up on this server yet${a.externalLinks ? '; search links were added instead' : ''}.`
         : undefined,
       // Live sources that also have search links keep them as a fallback.
       externalLinks: a.externalLinks?.(query) ?? [],
@@ -133,6 +134,40 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
   return history;
 }
 
+/** Listings stored and shown at a time: a big source's best listings appear before its last ones are stored. */
+const PUBLISH_CHUNK = 300;
+/** Job boards in their own small pool, so slow page reading never holds up the APIs and feeds. */
+const FAST_SOURCES_AT_ONCE = 6;
+const SCRAPED_SOURCES_AT_ONCE = 2;
+/** After repeated failures a source is left out of searches for this long, then tried again. */
+const CIRCUIT_PAUSE_MS = 15 * 60_000;
+/** A listing no source has delivered for this long is not offered as a recent result. */
+const RECENT_MS = 7 * 86400e3;
+
+/**
+ * Listings already stored from earlier searches (anyone's; listings are public)
+ * that fit this one, newest first. Shown at once while the sources are asked.
+ */
+export async function recentJobIds(query: SearchQuery, sourceKeys: string[], now = new Date()): Promise<string[]> {
+  if (!query.titleTerms.length) return [];
+  const and: Record<string, unknown>[] = [SHARED_JOB, { $or: [{ deadline: null }, { deadline: { $gt: now } }] }];
+  if (query.postedWithinDays) and.push({ $or: [{ postedAt: null }, { postedAt: { $gte: new Date(now.getTime() - query.postedWithinDays * 86400e3) } }] });
+  if (query.countries.length) and.push({ $or: [{ countries: { $in: query.countries } }, { remoteScope: 'worldwide' }, { workMode: 'remote', countries: { $size: 0 } }] });
+  const jobs = await Job.find({
+    ...(query.internshipFocus ? { isInternship: true } : {}),
+    lastSeenAt: { $gte: new Date(now.getTime() - RECENT_MS) },
+    'verification.status': { $ne: 'expired' },
+    'sources.source': { $in: sourceKeys },
+    title: new RegExp(query.titleTerms.map(escapeRegex).join('|'), 'i'),
+    $and: and,
+  })
+    .sort({ postedAt: -1 })
+    .limit(PUBLISH_CHUNK)
+    .select('_id')
+    .lean();
+  return jobs.map((j) => String(j._id));
+}
+
 async function runSearch(
   historyId: Types.ObjectId,
   userId: Types.ObjectId,
@@ -143,87 +178,103 @@ async function runSearch(
   ctx: SourceContext,
 ) {
   const startedAt = new Date();
-  await loadRates(ctx.http);
-  const limit = pLimit(4);
+  // Usually instant (cached). A slow rates provider only means the first batch compares fewer currencies.
+  await Promise.race([loadRates(ctx.http), new Promise((r) => setTimeout(r, 1500))]);
+  const elapsed = () => Date.now() - startedAt.getTime();
   const runnable = adapters.filter((a) => a.mode !== 'external' && !missingCredentials(a).length && a.search);
-  const jobIds = new Set<string>();
+  const found = { all: new Set<string>(), relevant: new Set<string>(), fresh: new Set<string>() };
   let fetched = 0;
+  let cached = 0;
+  const timings: Record<string, number> = {};
+
+  /** Scores listings for the user and makes them visible, with the totals so far. One batch at a time. */
+  const oneAtATime = pLimit(1);
+  const publish = (getIds: () => Promise<string[]>) =>
+    oneAtATime(async () => {
+      const ids = await getIds();
+      const scored = await scoreJobsForUser(userId, ids, profile, prefs, historyId);
+      ids.forEach((id) => found.all.add(id));
+      scored.relevant.forEach((id) => found.relevant.add(id));
+      scored.newMatches.forEach((id) => found.fresh.add(id));
+      await SearchHistory.updateOne({ _id: historyId }, { $set: { totals: totals() } });
+      return ids.length;
+    });
+  const totals = () => ({ fetched, cached, unique: found.all.size, relevant: found.relevant.size, newMatches: found.fresh.size });
+
+  // Recent listings first: useful results within the first moments, before any website answers.
+  const recent = publish(async () => {
+    const ids = await recentJobIds(query, runnable.map((a) => a.key));
+    cached = ids.length;
+    return ids;
+  })
+    .then(() => (timings.cachedMs = elapsed()))
+    .catch((err) => logger.warn(`Recent listings could not be shown: ${(err as Error).message}`));
+
+  const setSource = (key: string, fields: Record<string, unknown>) =>
+    SearchHistory.updateOne({ _id: historyId, 'sources.key': key }, { $set: Object.fromEntries(Object.entries(fields).map(([k, v]) => [`sources.$.${k}`, v])) });
+
+  const health = new Map((await JobSource.find({ key: { $in: runnable.map((a) => a.key) } }).lean()).map((h) => [h.key, h]));
   const deadline = startedAt.getTime() + SEARCH_DEADLINE_MS;
 
-  await Promise.all(
-    runnable.map((adapter) =>
-      limit(async () => {
-        const started = Date.now();
-        const remaining = deadline - started;
-        if (remaining < 5_000) {
-          // Out of time: finish with what the other sources found instead of being cut off mid-way.
-          await SearchHistory.updateOne(
-            { _id: historyId, 'sources.key': adapter.key },
-            { $set: { 'sources.$.status': 'error', 'sources.$.error': 'Not searched: the search ran out of time. Try again with fewer sources.' } },
-          );
-          return;
-        }
-        await SearchHistory.updateOne({ _id: historyId, 'sources.key': adapter.key }, { $set: { 'sources.$.status': 'running' } });
-        let coverage: SearchCoverage | undefined;
-        const sourceCtx: SourceContext = { ...ctx, report: (c) => (coverage = c) };
-        try {
-          const results = await withTimeout(adapter.search!(query, sourceCtx), Math.min(SOURCE_TIMEOUT_MS, remaining), `${adapter.name} timed out`);
-          let stored = 0;
-          for (const raw of results) {
-            try {
-              const r = await upsertJob(raw, adapter.key, adapter.name);
-              if (r) {
-                jobIds.add(String(r.job._id));
-                stored++;
-              }
-            } catch (err) {
-              logger.warn(`Skipping a ${adapter.key} listing: ${(err as Error).message}`);
-            }
-          }
-          fetched += results.length;
-          await SearchHistory.updateOne(
-            { _id: historyId, 'sources.key': adapter.key },
-            { $set: { 'sources.$.status': 'ok', 'sources.$.found': stored, 'sources.$.durationMs': Date.now() - started, ...(coverage ? { 'sources.$.coverage': coverage } : {}) } },
-          );
-          await recordSuccess(adapter, results.length, Date.now() - started, 'search');
-        } catch (err) {
-          // One failed source never stops the whole search.
-          const { message } = await recordFailure(adapter, err, Date.now() - started, 'search');
-          // A source with search links falls back to them instead of an error.
-          const fallback = Boolean(adapter.externalLinks);
-          await SearchHistory.updateOne(
-            { _id: historyId, 'sources.key': adapter.key },
-            {
-              $set: {
-                'sources.$.status': fallback ? 'skipped' : 'error',
-                'sources.$.error': fallback ? `Live search unavailable (${message}). Search links were added instead.` : message,
-                'sources.$.durationMs': Date.now() - started,
-                ...(coverage ? { 'sources.$.coverage': coverage } : {}),
-              },
-            },
-          );
-        }
-      }),
-    ),
-  );
+  const runSource = async (adapter: SourceAdapter) => {
+    const started = Date.now();
+    const remaining = deadline - started;
+    if (remaining < 5_000) {
+      // Out of time: finish with what the other sources found instead of being cut off mid-way.
+      await setSource(adapter.key, { status: 'error', error: 'Not searched: the search ran out of time. Try again with fewer sources.' });
+      return;
+    }
+    const h = health.get(adapter.key);
+    if (h && (h.consecutiveFailures ?? 0) >= UNAVAILABLE_AFTER && h.lastRunAt && started - h.lastRunAt.getTime() < CIRCUIT_PAUSE_MS) {
+      await setSource(adapter.key, { status: 'skipped', error: `Paused for a few minutes after ${h.consecutiveFailures} failed attempts in a row (${h.lastError ?? 'unknown error'}).` });
+      return;
+    }
+    await setSource(adapter.key, { status: 'running' });
+    try {
+      const results = await withTimeout(adapter.search!(query, ctx), Math.min(SOURCE_TIMEOUT_MS, remaining), `${adapter.name} timed out`);
+      const answeredMs = Date.now() - started;
+      fetched += results.length;
+      // Internships first, newest first, so the first chunk holds the most useful listings.
+      const ordered = [...results].sort((a, b) => Number(Boolean(b.isInternship)) - Number(Boolean(a.isInternship)) || (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0));
+      let stored = 0;
+      for (let i = 0; i < Math.max(1, ordered.length); i += PUBLISH_CHUNK) {
+        const last = i + PUBLISH_CHUNK >= ordered.length;
+        stored += await publish(() => upsertJobs(ordered.slice(i, i + PUBLISH_CHUNK), adapter.key, adapter.name));
+        if (results.length) timings.firstFreshMs ??= elapsed();
+        await setSource(adapter.key, { found: stored, ...(last ? { status: 'ok', durationMs: answeredMs } : {}) });
+      }
+      await recordSuccess(adapter, results.length, answeredMs, 'search');
+    } catch (err) {
+      // One failed source never stops the whole search.
+      const { message } = await recordFailure(adapter, err, Date.now() - started, 'search');
+      // A source with search links falls back to them instead of an error.
+      const fallback = Boolean(adapter.externalLinks);
+      await setSource(adapter.key, {
+        status: fallback ? 'skipped' : 'error',
+        error: fallback ? `Live search unavailable (${message}). Search links were added instead.` : message,
+        durationMs: Date.now() - started,
+      });
+    }
+  };
 
-  const { relevant, newMatches } = await scoreJobsForUser(userId, [...jobIds], profile, prefs, historyId);
-  await SearchHistory.updateOne(
-    { _id: historyId },
-    { status: 'completed', finishedAt: new Date(), totals: { fetched, unique: jobIds.size, relevant, newMatches } },
-  );
+  const fast = pLimit(FAST_SOURCES_AT_ONCE);
+  const scraped = pLimit(SCRAPED_SOURCES_AT_ONCE);
+  await Promise.all([recent, ...runnable.map((a) => (a.mode === 'scrape' ? scraped : fast)(() => runSource(a)))]);
+
+  await SearchHistory.updateOne({ _id: historyId }, { status: 'completed', finishedAt: new Date(), totals: totals() });
   // The search is finished once it says so: allow the next one now, not after the notifications below.
   running.delete(String(userId));
+  logger.info(JSON.stringify({ event: 'search_done', search: String(historyId), ...timings, totalMs: elapsed(), ...totals() }));
 
   const { raw } = await loadMatchContext(userId);
   const alertMin = raw.alerts?.minScore ?? 70;
-  if (raw.alerts?.enabled !== false && newMatches > 0) {
+  if (raw.alerts?.enabled !== false && found.fresh.size > 0) {
     const strong = await JobMatch.countDocuments({ user: userId, lastSearch: historyId, relevant: true, score: { $gte: alertMin }, firstSeenAt: { $gte: startedAt } });
     if (strong > 0) {
       await notify(userId, {
         type: 'new_matches',
         title: `${strong} new internship${strong === 1 ? '' : 's'} match you at ${alertMin}%+`,
-        body: `Your latest search found ${newMatches} new relevant opportunities.`,
+        body: `Your latest search found ${found.fresh.size} new relevant opportunities.`,
         link: `/results?search=${historyId}`,
       });
     }
@@ -231,12 +282,12 @@ async function runSearch(
   await notify(userId, {
     type: 'search_completed',
     title: 'Search finished',
-    body: `Found ${jobIds.size} unique listings, ${relevant} relevant to you.`,
+    body: `Found ${found.all.size} unique listings, ${found.relevant.size} relevant to you.`,
     link: `/search/${historyId}`,
   }, { emailEligible: false });
 }
 
-/** Scores jobs for one user and stores the private JobMatch records. */
+/** Scores jobs for one user and stores the private JobMatch records. Returns the relevant job ids, and the newly found ones among them. */
 export async function scoreJobsForUser(
   userId: Types.ObjectId,
   jobIds: string[],
@@ -244,8 +295,8 @@ export async function scoreJobsForUser(
   prefs: MatchPreferences,
   searchId?: Types.ObjectId,
 ) {
-  let relevant = 0;
-  let newMatches = 0;
+  const relevant: string[] = [];
+  const newMatches: string[] = [];
   const now = new Date();
   for (let i = 0; i < jobIds.length; i += 200) {
     const batch = await Job.find({ _id: { $in: jobIds.slice(i, i + 200) } }).lean();
@@ -254,8 +305,8 @@ export async function scoreJobsForUser(
     );
     const ops = batch.map((job) => {
       const m = matchJob(job as never, profile, prefs);
-      if (m.relevant) relevant++;
-      if (m.relevant && !existing.has(String(job._id))) newMatches++;
+      if (m.relevant) relevant.push(String(job._id));
+      if (m.relevant && !existing.has(String(job._id))) newMatches.push(String(job._id));
       return {
         updateOne: {
           filter: { user: userId, job: job._id },
@@ -293,12 +344,13 @@ export async function rescoreAllForUser(userId: Types.ObjectId) {
   const ids = (await JobMatch.find({ user: userId }).select('job').lean()).map((m) => String(m.job));
   if (!ids.length) return { relevant: 0, total: 0 };
   const r = await scoreJobsForUser(userId, ids, profile, prefs);
-  return { relevant: r.relevant, total: ids.length };
+  return { relevant: r.relevant.length, total: ids.length };
 }
 
 const METHOD: Record<SourceAdapter['mode'], string> = {
   api: 'Official API',
   feed: 'Public feed',
+  scrape: 'Permitted scraping',
   external: 'External search links',
 };
 

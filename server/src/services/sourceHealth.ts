@@ -14,7 +14,9 @@ export type SourceStatus =
   | 'needs_key'
   | 'external'
   | 'login_required'
+  | 'not_permitted'
   | 'rate_limited'
+  | 'structure_changed'
   | 'unavailable'
   | 'error'
   | 'not_tested';
@@ -48,7 +50,7 @@ export function sourceStatus(a: SourceAdapter, h?: SourceHealth | null): { statu
     return { status: 'external', note: 'Opens a targeted search on the website itself. Its listings are not imported into your dashboard.' };
   }
   const missing = missingCredentials(a);
-  if (missing.length) return { status: 'needs_key', note: `Add ${missing.join(' and ')} to server/.env, then restart the server.` };
+  if (missing.length) return { status: 'needs_key', note: `Not set up on this server yet (needs ${missing.join(' and ')}).` };
   if (!h || !h.lastStatus || h.lastStatus === 'never' || !h.lastRunAt) {
     return { status: 'not_tested', note: 'Ready, but not queried yet. Run a search or "Test connection" to verify it.' };
   }
@@ -56,6 +58,12 @@ export function sourceStatus(a: SourceAdapter, h?: SourceHealth | null): { statu
     const failures = h.consecutiveFailures ?? 1;
     if (h.lastErrorKind === 'rate_limit') {
       return { status: 'rate_limited', note: `${h.lastError ?? 'The provider is rate limiting requests.'} Searches use cached results or search links until it recovers.` };
+    }
+    if (h.lastErrorKind === 'not_permitted' || h.lastErrorKind === 'blocked') {
+      return { status: 'not_permitted', note: `${h.lastError} We do not work around that; use the search links instead.` };
+    }
+    if (h.lastErrorKind === 'structure_changed') {
+      return { status: 'structure_changed', note: `${h.lastError ?? 'The page layout changed.'} The reader needs an update; other sources are not affected.` };
     }
     if (failures >= UNAVAILABLE_AFTER) {
       return { status: 'unavailable', note: `Failed ${failures} times in a row. Last error: ${h.lastError ?? 'unknown'}` };
@@ -76,7 +84,7 @@ export function describeSourceError(a: SourceAdapter, err: unknown): { kind: str
     const creds = a.requiresCredentials?.join(' / ');
     switch (err.kind) {
       case 'auth':
-        return { kind: 'auth', message: creds ? `The provider rejected the API key (HTTP ${err.upstreamStatus}). Check ${creds} in server/.env.` : `Access was refused (HTTP ${err.upstreamStatus}).` };
+        return { kind: 'auth', message: creds ? `The provider rejected the API key (HTTP ${err.upstreamStatus}). Check ${creds}.` : `Access was refused (HTTP ${err.upstreamStatus}).` };
       case 'rate_limit':
         return { kind: 'rate_limit', message: 'Rate limit reached (HTTP 429). Results are cached; try again later.' };
       case 'not_found':
@@ -90,7 +98,7 @@ export function describeSourceError(a: SourceAdapter, err: unknown): { kind: str
       case 'malformed':
         return { kind: 'malformed', message: `${err.message}. Its API may have changed.` };
       default:
-        return { kind: 'http', message: err.message };
+        return { kind: err.kind, message: err.message };
     }
   }
   const message = ((err as Error)?.message ?? 'Unknown error').replace(/(api_key|app_key|key)=[^&\s]+/gi, '$1=***').slice(0, 300);
@@ -151,7 +159,7 @@ export function probeQuery(): SearchQuery {
   });
 }
 
-export const SOURCE_TIMEOUT_MS = 90_000;
+export const SOURCE_TIMEOUT_MS = 45_000;
 
 export function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
   return new Promise((resolve, reject) => {

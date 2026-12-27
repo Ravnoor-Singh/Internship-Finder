@@ -18,7 +18,7 @@ export interface HttpClient {
 export interface RequestOpts {
   timeoutMs?: number;
   headers?: Record<string, string>;
-  /** Cache the response in memory for this many seconds. */
+  /** Reuse the response for this many seconds (this instance's memory, then the cache shared by all instances). */
   cacheTtlSec?: number;
   /** Extra attempts after a network error, 429 or 5xx. Default: 1 for GET, 0 for POST. */
   retries?: number;
@@ -46,12 +46,25 @@ export function clearHttpCache() {
   cache.clear();
 }
 
-async function request(url: string, init: RequestInit, opts: RequestOpts = {}): Promise<string> {
+/** `check` rejects a wrong answer before it is cached (e.g. an HTML maintenance page instead of JSON). */
+async function request(url: string, init: RequestInit, opts: RequestOpts = {}, check?: (body: string) => void): Promise<string> {
+  const ttl = opts.cacheTtlSec;
+  if (!ttl) return fetchText(url, init, opts);
   const cacheKey = `${init.method ?? 'GET'} ${url} ${init.body ?? ''}`;
-  if (opts.cacheTtlSec) {
-    const hit = cacheGet(cacheKey);
-    if (hit !== undefined) return hit;
-  }
+  const hit = cacheGet(cacheKey);
+  if (hit !== undefined) return hit;
+  // Imported on use: the cache needs this module's error type.
+  const { sharedCache } = await import('../services/sharedCache.js');
+  const body = await sharedCache.get(cacheKey, new URL(url).hostname, ttl, async () => {
+    const text = await fetchText(url, init, opts);
+    check?.(text);
+    return text;
+  });
+  cacheSet(cacheKey, body, ttl);
+  return body;
+}
+
+async function fetchText(url: string, init: RequestInit, opts: RequestOpts): Promise<string> {
   const host = new URL(url).hostname;
   const attempts = opts.retries ?? (init.method === 'POST' ? 0 : 1);
   for (let attempt = 0; ; attempt++) {
@@ -72,15 +85,12 @@ async function request(url: string, init: RequestInit, opts: RequestOpts = {}): 
       }
       throw new UpstreamError(timedOut ? `${host} did not answer in time` : `Could not connect to ${host}`, timedOut ? 'timeout' : 'network');
     }
-    if (res.ok) {
-      const body = await res.text();
-      if (opts.cacheTtlSec) cacheSet(cacheKey, body, opts.cacheTtlSec);
-      return body;
-    }
-    const retryable = res.status === 429 || res.status >= 500;
+    if (res.ok) return res.text();
+    const after = Number(res.headers.get('retry-after')) || 0;
+    // A provider that asks for a longer pause gets it: this search goes on without it.
+    const retryable = (res.status === 429 || res.status >= 500) && after <= 5;
     if (retryable && attempt < attempts) {
-      const after = Number(res.headers.get('retry-after'));
-      await delay(Number.isFinite(after) && after > 0 && after <= 5 ? after * 1000 : 1000 * (attempt + 1));
+      await delay(after > 0 ? after * 1000 : 1000 * 2 ** attempt * (1 + Math.random() / 2));
       continue;
     }
     throw new UpstreamError(`HTTP ${res.status} from ${host}`, UpstreamError.kindFor(res.status), res.status);
@@ -89,7 +99,7 @@ async function request(url: string, init: RequestInit, opts: RequestOpts = {}): 
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type UpstreamErrorKind = 'auth' | 'rate_limit' | 'not_found' | 'server' | 'http' | 'timeout' | 'network' | 'malformed';
+export type UpstreamErrorKind = 'auth' | 'rate_limit' | 'not_found' | 'server' | 'http' | 'timeout' | 'network' | 'malformed' | 'blocked' | 'not_permitted' | 'structure_changed';
 
 /** A failed call to a job provider, with a machine-readable kind for clear status messages. */
 export class UpstreamError extends AppError {
@@ -109,17 +119,24 @@ export class UpstreamError extends AppError {
   }
 }
 
+const notJson = (url: string) => new UpstreamError(`Unexpected (non-JSON) response from ${new URL(url).hostname}`, 'malformed');
+
 function parseJson<T>(text: string, url: string): T {
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new UpstreamError(`Unexpected (non-JSON) response from ${new URL(url).hostname}`, 'malformed');
+    throw notJson(url);
   }
 }
 
 export const http: HttpClient = {
   async getJson<T>(url: string, opts?: RequestOpts) {
-    return parseJson<T>(await request(url, { method: 'GET' }, opts), url);
+    return parseJson<T>(
+      await request(url, { method: 'GET' }, opts, (body) => {
+        if (!/^\s*[[{]/.test(body)) throw notJson(url);
+      }),
+      url,
+    );
   },
   getText(url: string, opts?: RequestOpts) {
     return request(url, { method: 'GET' }, opts);

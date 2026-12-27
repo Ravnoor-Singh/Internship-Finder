@@ -1,0 +1,19 @@
+[project]
+name = "internship-finder-scraper"
+version = "1.0.0"
+description = "Internal service that reads internship listings from sites that permit it, with Scrapling."
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.120,<1",
+  "uvicorn>=0.38,<1",
+  # HTTP fetcher only: `scrapling install` (browser binaries) is never run.
+  "scrapling[fetchers]==0.5.4",
+  "protego>=0.7,<1",
+]
+
+[dependency-groups]
+dev = ["pytest>=9", "httpx>=0.28"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

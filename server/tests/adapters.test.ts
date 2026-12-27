@@ -59,6 +59,26 @@ describe('source adapters (mocked responses)', () => {
     expect(jobs[0].deadline).toBeInstanceOf(Date);
   });
 
+  it('Himalayas reads every page of its internship filter for the user\'s country', async () => {
+    const intern = (i: number) => ({ title: `Software Engineer Intern ${i}`, companyName: 'Co', employmentType: 'Intern', locationRestrictions: ['India'], categories: [], applicationLink: `https://himalayas.app/j/${i}`, guid: `g${i}`, pubDate: Math.floor(Date.now() / 1000) });
+    const calls: URLSearchParams[] = [];
+    const http = { getJson: async (url: string) => {
+      const p = new URL(url).searchParams;
+      calls.push(p);
+      if (!p.get('employment_type')) return { jobs: [] };
+      const page = Number(p.get('page') ?? 1);
+      return { totalCount: 45, jobs: Array.from({ length: page === 3 ? 5 : 20 }, (_, i) => intern((page - 1) * 20 + i)) };
+    } } as never;
+    const jobs = await himalayas.search!(q, { http });
+    expect(jobs).toHaveLength(45);
+    expect(jobs.every((j) => j.isInternship)).toBe(true);
+    const filtered = calls.filter((p) => p.get('employment_type') === 'Intern');
+    expect(filtered.map((p) => p.get('country'))).toEqual(['India', 'India', 'India']);
+    calls.length = 0;
+    await himalayas.search!({ ...q, internshipFocus: false }, { http });
+    expect(calls.some((p) => p.get('employment_type'))).toBe(false);
+  });
+
   it('We Work Remotely parses RSS "Company: Title"', async () => {
     const jobs = await weworkremotely.search!(q, { http: fakeHttp({ 'weworkremotely.com': fx.wwrFixture }) });
     expect(jobs).toHaveLength(1);
@@ -174,6 +194,6 @@ describe('source adapters (mocked responses)', () => {
   it('every adapter has a unique key and declares its access mode', () => {
     const keys = ADAPTERS.map((a) => a.key);
     expect(new Set(keys).size).toBe(keys.length);
-    for (const a of ADAPTERS) expect(['api', 'feed', 'external']).toContain(a.mode);
+    for (const a of ADAPTERS) expect(['api', 'feed', 'scrape', 'external']).toContain(a.mode);
   });
 });

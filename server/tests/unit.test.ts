@@ -319,6 +319,18 @@ describe('provider HTTP errors', () => {
       fetchMock.mockReset().mockResolvedValue(new Response('<html>maintenance</html>', { status: 200 }));
       const bad = await http.getJson('https://api.example.com/other').catch((e) => e);
       expect(bad.kind).toBe('malformed');
+      // The same page is never cached as an answer, even for a cacheable request.
+      const cacheable = () => http.getJson('https://api.example.com/feed', { cacheTtlSec: 60 });
+      fetchMock.mockReset().mockResolvedValueOnce(new Response('<html>maintenance</html>')).mockResolvedValueOnce(new Response('{"ok":2}'));
+      expect((await cacheable().catch((e) => e)).kind).toBe('malformed');
+      expect(await cacheable()).toEqual({ ok: 2 });
+      expect(await cacheable()).toEqual({ ok: 2 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // A provider that asks for a long pause is not asked again at once.
+      fetchMock.mockReset().mockResolvedValue(new Response('slow down', { status: 429, headers: { 'retry-after': '120' } }));
+      expect((await http.getJson('https://api.example.com/busy').catch((e) => e)).kind).toBe('rate_limit');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
 
       fetchMock.mockReset().mockRejectedValue(new TypeError('fetch failed'));
       const net = await http.getJson('https://api.example.com/down?api_key=SECRET', { retries: 0 }).catch((e) => e);

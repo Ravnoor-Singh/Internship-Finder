@@ -17,6 +17,15 @@ const schema = z.object({
   CRON_SECRET: z.string().optional().default(''),
   /** Company boards to read, e.g. "greenhouse:stripe,lever:palantir,ashby:ramp". Empty = built-in list. */
   COMPANY_BOARDS: z.string().optional().default(''),
+  /** The Python scraping service (scraper-service/). Its sources are skipped while either value is empty. */
+  SCRAPLING_SERVICE_URL: z
+    .union([z.literal(''), z.url({ protocol: /^https?$/ })])
+    .default('')
+    .transform((u) => u.replace(/\/+$/, ''))
+    // The token travels in a header: plain http is only acceptable on this machine.
+    .refine((u) => !u.startsWith('http:') || ['localhost', '127.0.0.1'].includes(new URL(u).hostname), 'must use https (http is allowed for localhost only)'),
+  SCRAPLING_SERVICE_TOKEN: z.string().trim().default(''),
+  SCRAPLING_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(35_000),
   SIMPLIFY_REPOS: z
     .string()
     .default('SimplifyJobs/Summer2027-Internships@dev,SimplifyJobs/New-Grad-Positions@dev'),
