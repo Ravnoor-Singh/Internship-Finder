@@ -3,7 +3,7 @@
  * field mapping and filtering only – they are not real search results.
  * Live checks against the real APIs are in scripts/live-sources.ts.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { remotive } from '../src/integrations/sources/remotive.js';
 import { remoteok } from '../src/integrations/sources/remoteok.js';
 import { himalayas } from '../src/integrations/sources/himalayas.js';
@@ -14,6 +14,7 @@ import { ADAPTERS } from '../src/integrations/sources/index.js';
 import { buildSearchQuery } from '../src/services/queryBuilder.js';
 import { env } from '../src/config/env.js';
 import * as fx from './fixtures.js';
+import { UpstreamError } from '../src/utils/http.js';
 import { fakeHttp } from './helpers.js';
 
 const q = buildSearchQuery({
@@ -107,7 +108,7 @@ describe('source adapters (mocked responses)', () => {
         'greenhouse.io/v1/boards/acme/jobs/101': { id: 101, content: '&lt;p&gt;Build React and Node.js features.&lt;/p&gt;' },
         'greenhouse.io/v1/boards/acme/jobs': {
           jobs: [
-            { id: 101, title: 'Software Engineering Intern, Summer 2027', absolute_url: 'https://acme.com/careers?gh_jid=101', location: { name: 'Bengaluru, India' }, first_published: recent, company_name: 'Acme', departments: [{ name: 'Engineering' }] },
+            { id: 101, title: 'Software Engineering Intern, Summer 2027', absolute_url: 'https://acme.com/careers?gh_jid=101', location: { name: 'Bengaluru, India' }, first_published: recent, company_name: 'Acme Job Board ', departments: [{ name: 'Engineering' }] },
             { id: 102, title: 'Senior Backend Engineer', absolute_url: 'https://acme.com/careers?gh_jid=102', location: { name: 'Remote' }, first_published: recent },
             { id: 103, title: 'Internationalisation Program Manager', absolute_url: 'https://acme.com/careers?gh_jid=103', location: { name: 'Berlin' }, first_published: recent },
           ],
@@ -126,7 +127,8 @@ describe('source adapters (mocked responses)', () => {
       const jobs = await companyboards.search!(q, { http });
       expect(jobs.map((j) => j.title).sort()).toEqual(['Data Analyst Intern', 'New Grad Software Engineer', 'Software Engineering Intern, Summer 2027']);
       const gh = jobs.find((j) => j.externalId === 'greenhouse:acme:101')!;
-      expect(gh).toMatchObject({ company: 'Acme', isInternship: true, countries: ['India'], applyUrl: 'https://acme.com/careers?gh_jid=101' });
+      expect(gh).toMatchObject({ company: 'Acme', // the board is called "Acme Job Board "
+        isInternship: true, countries: ['India'], applyUrl: 'https://acme.com/careers?gh_jid=101' });
       expect(gh.description).toBe('Build React and Node.js features.');
       const lv = jobs.find((j) => j.externalId === 'lever:beta:l1')!;
       expect(lv).toMatchObject({ workMode: 'remote', applyUrl: 'https://jobs.lever.co/beta/l1/apply', sourceUrl: 'https://jobs.lever.co/beta/l1' });
@@ -134,6 +136,21 @@ describe('source adapters (mocked responses)', () => {
       const ab = jobs.find((j) => j.externalId === 'ashby:gamma:a1')!;
       expect(ab).toMatchObject({ isInternship: false, experienceLevel: 'entry', workMode: 'onsite', applyUrl: 'https://jobs.ashbyhq.com/gamma/a1/application' });
       expect(http.calls.some((u) => u.includes('/jobs/102'))).toBe(false); // details only for kept roles
+    } finally {
+      env.COMPANY_BOARDS = before;
+    }
+  });
+
+  it('Company boards stop asking for descriptions once Greenhouse says "too many requests", and keep the listings', async () => {
+    const { companyboards } = await import('../src/integrations/sources/companyboards.js');
+    const before = env.COMPANY_BOARDS;
+    env.COMPANY_BOARDS = 'greenhouse:acme,greenhouse:beta';
+    try {
+      const jobs = Array.from({ length: 15 }, (_, i) => ({ id: i, title: 'Software Engineer Intern', absolute_url: `https://acme.com/jobs/${i}`, location: { name: 'Pune, India' } }));
+      const http = fakeHttp({ '/jobs/': new UpstreamError('HTTP 429', 'rate_limit', 429), '/jobs': { jobs } });
+      const found = await companyboards.search!(q, { http });
+      expect(found).toHaveLength(30);
+      expect(http.calls.filter((u) => u.includes('/jobs/')).length).toBeLessThanOrEqual(8); // only those already under way
     } finally {
       env.COMPANY_BOARDS = before;
     }
@@ -189,6 +206,60 @@ describe('source adapters (mocked responses)', () => {
     }
     const internshala = externalSources.find((s) => s.key === 'internshala')!.externalLinks!(q);
     expect(internshala[0].url).toBe('https://internshala.com/internships/keywords-full-stack/');
+  });
+
+  it('restricted sites are never contacted: no search function, a policy page, and a status that says why', async () => {
+    const { sourceStatus, testSource, probeQuery } = await import('../src/services/sourceHealth.js');
+    const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no network in tests'));
+    const http = fakeHttp({});
+    try {
+      const status: Record<string, string> = {};
+      for (const s of externalSources) {
+        expect(s.search, s.key).toBeUndefined();
+        expect(s.policy?.url, s.key).toMatch(/^https:\/\//);
+        s.externalLinks!(probeQuery());
+        status[s.key] = sourceStatus(s, { lastStatus: 'ok', lastCount: 9, lastRunAt: new Date() }).status; // even a stale "ok" record cannot make it look searchable
+        expect((await testSource(s, { http })).count).toBe(0);
+      }
+      expect(status).toEqual({
+        internshala: 'terms_restricted', linkedin: 'terms_restricted', indeed: 'terms_restricted', welcometothejungle: 'terms_restricted', wellfound: 'terms_restricted', ycombinator: 'terms_restricted',
+        glassdoor: 'needs_authorization', hiringcafe: 'needs_authorization', startupjobs: 'needs_authorization',
+        handshake: 'login_required', aicte: 'robots_disallowed',
+      });
+      expect(http.calls).toEqual([]);
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it('importing or checking a link never opens a restricted site, not even through a redirect', async () => {
+    const { extractFromUrl } = await import('../src/services/importService.js');
+    const { checkUrl } = await import('../src/services/linkVerifier.js');
+    const dns = await import('node:dns/promises');
+    const lookup = vi.spyOn(dns.default, 'lookup').mockResolvedValue([{ address: '93.184.215.14', family: 4 }] as never);
+    const opened: string[] = [];
+    const web = (async (url: string) => {
+      opened.push(url);
+      return url.endsWith('/robots.txt') ? new Response('', { status: 404 }) : new Response('', { status: 302, headers: { location: 'https://www.linkedin.com/jobs/view/1' } });
+    }) as unknown as typeof fetch;
+    try {
+      const homes = [...externalSources.map((s) => s.homepage), 'https://www.workatastartup.com/jobs/1', 'https://in.indeed.com/x', 'https://www.glassdoor.co.in/x', 'https://hiring.cafe/x'];
+      for (const url of homes) {
+        await expect(extractFromUrl(url, web), url).rejects.toThrow(/does not allow automated reading/);
+        expect((await checkUrl(url, 0, web)).status, url).toBe('unverified');
+      }
+      expect(opened).toEqual([]);
+      await expect(extractFromUrl('https://short.example/abc', web)).rejects.toThrow(/does not allow automated reading/);
+      expect(opened).toEqual(['https://short.example/robots.txt', 'https://short.example/abc']);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it('every default company board is well-formed and listed once', async () => {
+    const { DEFAULT_COMPANY_BOARDS, parseBoards } = await import('../src/integrations/sources/companyboards.js');
+    expect(parseBoards(DEFAULT_COMPANY_BOARDS)).toHaveLength(DEFAULT_COMPANY_BOARDS.split(',').length);
   });
 
   it('every adapter has a unique key and declares its access mode', () => {

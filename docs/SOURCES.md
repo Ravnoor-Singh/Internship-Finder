@@ -9,7 +9,7 @@ A source is read automatically only when it offers an official API or feed, or w
 | Source | Access | Key | Terms and limits | Cache | Parallel requests | Attribution |
 |---|---|---|---|---|---|---|
 | Himalayas | Official API, internship and country filters | none | At most 20 listings a page; keep the application link unchanged | 2 h | 3 | Visible link to Himalayas |
-| We Work Remotely | Public RSS feeds | none | **Terms page answered 403, so it could not be read in full.** The feeds are published for reuse with attribution | 1 h | per feed | Link to the listing |
+| We Work Remotely | Public RSS feeds | none | **The site answered 403, so its terms could not be read in full.** Its feed page allows reuse with attribution | 1 h | per feed | Link to the listing |
 | Remotive | Official API | none | About 4 calls a day advised, blocked above 2 a minute; listings are 24 h old | 6 h | 1 | Link back and name |
 | Remote OK | Official JSON API | none | Must link back and name Remote OK | 2 h | 1 | Link back and name |
 | Simplify | `listings.json` in public GitHub repositories | none | Public files | 6 h | per repository | Link to the employer's page |
@@ -21,11 +21,7 @@ The last check, last success, number of results and duration of each source are 
 
 ## Search links only
 
-| Site | Why it is not scraped |
-|---|---|
-| Internshala, LinkedIn, Indeed, Handshake, Wellfound, Welcome to the Jungle, Y Combinator | The terms prohibit automated collection |
-| HiringCafe, Startup.jobs, Glassdoor | The site refused our requests (403), so permission could not be confirmed. Treated as prohibited |
-| AICTE Internship Portal | Listings come from an address its `robots.txt` disallows, and applying needs a student login |
+The reason, the rule's address and the date for each site are in the [compliance matrix](source-compliance-matrix.md). The app never contacts these sites.
 
 ## Removed
 
@@ -39,7 +35,7 @@ Google Jobs (SerpApi), Adzuna and Jooble were removed because they are paid or q
 
 ## Adding a scraped source
 
-1. Read the terms and `robots.txt`. Stop if either objects, or if a login is needed. Record the decision here with the date.
+1. Read the terms and `robots.txt`. Stop if either objects, or if a login is needed. Record the decision in the [compliance matrix](source-compliance-matrix.md) with the date.
 2. Add a `Source` and its parser to `scraper-service/app/sources.py`, with a small made-up page as a test fixture. Return only what the page says; leave unknown fields empty.
 3. Add the same key to `scrapedSources` in `server/src/integrations/sources/scrapling.ts`.
 4. Run both test suites, then **Test connection** on the Job sources page.

@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { JobSource } from '../models/index.js';
-import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
+import type { AccessPolicy, SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
 import { UpstreamError } from '../utils/http.js';
 import { logger } from '../utils/logger.js';
 import { buildSearchQuery } from './queryBuilder.js';
@@ -15,6 +15,9 @@ export type SourceStatus =
   | 'needs_key'
   | 'external'
   | 'login_required'
+  | 'terms_restricted'
+  | 'robots_disallowed'
+  | 'needs_authorization'
   | 'not_permitted'
   | 'rate_limited'
   | 'structure_changed'
@@ -43,11 +46,16 @@ export function missingCredentials(a: SourceAdapter): string[] {
   return a.isConfigured() ? [] : a.requiresCredentials ?? [];
 }
 
+const NOT_IMPORTED: Record<AccessPolicy['decision'], string> = {
+  terms_restricted: 'The site’s terms do not allow automated collection.',
+  robots_disallowed: 'The site’s robots.txt does not allow reading its listings.',
+  login_required: 'The site needs a login, so we never search it automatically.',
+  needs_authorization: 'We could not confirm that automated reading is allowed, so we do not do it.',
+};
+
 export function sourceStatus(a: SourceAdapter, h?: SourceHealth | null): { status: SourceStatus; note: string } {
   if (a.mode === 'external') {
-    if (a.loginRequired) {
-      return { status: 'login_required', note: 'The site needs a login, so we never search it automatically. The search links open it for you to sign in; its listings are not imported.' };
-    }
+    if (a.policy) return { status: a.policy.decision, note: `${NOT_IMPORTED[a.policy.decision]} Its search links open the site for you; listings are not imported.` };
     return { status: 'external', note: 'Opens a targeted search on the website itself. Its listings are not imported into your dashboard.' };
   }
   const missing = missingCredentials(a);

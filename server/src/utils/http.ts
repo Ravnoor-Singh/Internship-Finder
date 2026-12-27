@@ -347,6 +347,10 @@ export async function pinnedFetch(input: string | URL | Request, init: RequestIn
   });
 }
 
+/** Sites that do not permit automated reading, or where that could not be confirmed (docs/source-compliance-matrix.md). */
+const NO_AUTOMATION =
+  /(^|\.)(internshala\.com|linkedin\.com|indeed\.com|glassdoor\.[a-z.]+|joinhandshake\.(com|co\.uk)|aicte-india\.org|hiring\.cafe|hiringcafe\.com|welcometothejungle\.com|wellfound\.com|ycombinator\.com|workatastartup\.com|startup\.jobs)\.?$/i;
+
 /**
  * fetch() for user-supplied URLs: follows redirects manually and re-checks
  * every hop, so a public link cannot redirect us into a private network. The
@@ -355,6 +359,7 @@ export async function pinnedFetch(input: string | URL | Request, init: RequestIn
 export async function safeFetch(rawUrl: string, init: RequestInit = {}, fetchImpl: typeof fetch = pinnedFetch, maxRedirects = 5): Promise<Response> {
   let current = (await assertPublicUrl(rawUrl)).toString();
   for (let i = 0; i <= maxRedirects; i++) {
+    if (NO_AUTOMATION.test(new URL(current).hostname)) throw new AppError(422, 'This website does not allow automated reading. Please enter the details manually.', 'AUTOMATION_NOT_ALLOWED');
     const res = await fetchImpl(current, { ...init, redirect: 'manual' });
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
       current = (await assertPublicUrl(new URL(res.headers.get('location')!, current).toString())).toString();
@@ -368,9 +373,10 @@ export async function safeFetch(rawUrl: string, init: RequestInit = {}, fetchImp
 
 const robotsCache = new Map<string, { at: number; robots: ReturnType<typeof robotsParser> | null }>();
 
-/** Returns true when robots.txt allows our user agent to fetch the URL (or has no robots.txt). */
+/** Returns true when robots.txt allows our user agent to fetch the URL (or has no robots.txt). Always false for sites that do not permit automated reading. */
 export async function robotsAllows(rawUrl: string, fetchImpl: typeof fetch = pinnedFetch): Promise<boolean> {
   const u = new URL(rawUrl);
+  if (NO_AUTOMATION.test(u.hostname)) return false;
   const robotsUrl = `${u.protocol}//${u.host}/robots.txt`;
   let entry = robotsCache.get(robotsUrl);
   if (!entry || Date.now() - entry.at > 6 * 3600 * 1000) {

@@ -71,7 +71,7 @@ export interface ImportPreview extends RawJob {
 export async function extractFromUrl(rawUrl: string, fetchImpl: typeof fetch = pinnedFetch): Promise<ImportPreview> {
   const url = await assertPublicUrl(rawUrl);
   if (!(await robotsAllows(url.toString(), fetchImpl))) {
-    throw new AppError(422, "This website does not allow automated reading (robots.txt). Please enter the details manually.", 'ROBOTS_DISALLOWED');
+    throw new AppError(422, "This website does not allow automated reading. Please enter the details manually.", 'ROBOTS_DISALLOWED');
   }
   let res: Response;
   try {

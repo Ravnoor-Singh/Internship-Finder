@@ -1,13 +1,14 @@
 import { coreOfRole } from '../../services/queryBuilder.js';
 import { rolePhrases } from './searchPlan.js';
-import type { ExternalLink, SearchQuery, SourceAdapter } from './types.js';
+import type { AccessPolicy, ExternalLink, SearchQuery, SourceAdapter } from './types.js';
 
 /**
- * Platforms that do not offer a public API or feed and whose terms do not
- * allow automated collection. For these we only build search links that open
+ * Platforms that do not offer a public API or feed and do not permit automated
+ * collection (or where permission could not be confirmed). The app never requests
+ * them: not in a search, an import or a link check (NO_AUTOMATION in utils/http.ts). For these we only build search links that open
  * the platform itself, so the user searches there directly (and can import a
- * listing they like with "Manual import"). The access decision for each
- * platform, with its reason and date, is in docs/SOURCES.md.
+ * listing they like with "Manual import"). The evidence for each
+ * decision, with its date, is in docs/source-compliance-matrix.md.
  */
 
 const enc = encodeURIComponent;
@@ -18,7 +19,7 @@ function topQueries(q: SearchQuery, n = 2): string[] {
 }
 
 function make(
-  def: Omit<SourceAdapter, 'mode' | 'isConfigured' | 'externalLinks'> & { links: (q: SearchQuery) => ExternalLink[] },
+  def: Omit<SourceAdapter, 'mode' | 'isConfigured' | 'externalLinks' | 'policy'> & { policy: AccessPolicy; links: (q: SearchQuery) => ExternalLink[] },
 ): SourceAdapter {
   const { links, ...rest } = def;
   return { ...rest, mode: 'external', isConfigured: () => true, externalLinks: links };
@@ -31,15 +32,14 @@ const linkRoles = (q: SearchQuery, n = 2) => rolePhrases(q).slice(0, n);
 const where = (q: SearchQuery) => (q.countries[0] ? ` ${q.countries[0]}` : '');
 const isSoftware = (p: string) => /software (engineer|developer|development)/i.test(p);
 
-const NO_API = 'No public API or feed. Automated collection is not permitted, so we build search links that open the site directly.';
-
 export const externalSources: SourceAdapter[] = [
   make({
     key: 'internshala',
     name: 'Internshala',
     homepage: 'https://internshala.com/',
     description: "India's largest internship platform.",
-    accessNotes: `${NO_API} Found something? Paste its link into Manual Import.`,
+    accessNotes: 'Its terms forbid bots, scripts and data scraping without written consent, and robots.txt blocks its search and detail pages.',
+    policy: { decision: 'terms_restricted', url: 'https://internshala.com/terms' },
     regions: ['India', 'Remote'],
     internshipFocused: true,
     links: (q) => {
@@ -61,7 +61,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'LinkedIn Jobs',
     homepage: 'https://www.linkedin.com/jobs/',
     description: 'Largest professional network.',
-    accessNotes: `${NO_API} Full results need a LinkedIn login.`,
+    accessNotes: 'Its User Agreement forbids scripts and crawlers that copy its content, and robots.txt blocks general crawlers.',
+    policy: { decision: 'terms_restricted', url: 'https://www.linkedin.com/legal/user-agreement' },
     regions: ['Worldwide'],
     links: (q) =>
       topQueries(q).flatMap((t) =>
@@ -76,7 +77,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Indeed',
     homepage: 'https://www.indeed.com/',
     description: 'Global job board.',
-    accessNotes: `${NO_API} The Indeed Publisher API is closed to new developers.`,
+    accessNotes: 'Its terms forbid bots and scraping without express written permission. The Indeed Publisher API is closed to new developers.',
+    policy: { decision: 'terms_restricted', url: 'https://www.indeed.com/legal' },
     regions: ['Worldwide'],
     links: (q) => {
       const domains: Record<string, string> = { India: 'in.indeed.com', 'United Kingdom': 'uk.indeed.com', Germany: 'de.indeed.com', Canada: 'ca.indeed.com', Singapore: 'sg.indeed.com', Netherlands: 'nl.indeed.com', France: 'fr.indeed.com', Switzerland: 'ch.indeed.com' };
@@ -91,7 +93,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Glassdoor',
     homepage: 'https://www.glassdoor.com/',
     description: 'Jobs with company reviews.',
-    accessNotes: NO_API,
+    accessNotes: 'The site refused our request to read its terms, so permission could not be confirmed.',
+    policy: { decision: 'needs_authorization', url: 'https://www.glassdoor.com/about/terms/' },
     regions: ['Worldwide'],
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Glassdoor: "${t}"`, url: `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${enc(t)}` })),
   }),
@@ -100,8 +103,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Handshake',
     homepage: 'https://joinhandshake.com/',
     description: 'University career network (needs a student login).',
-    accessNotes: `${NO_API} Requires a university account.`,
-    loginRequired: true,
+    accessNotes: 'Needs a university account, and its terms forbid collecting job descriptions in bulk.',
+    policy: { decision: 'login_required', url: 'https://joinhandshake.com/legal/tos/' },
     regions: ['United States', 'United Kingdom'],
     internshipFocused: true,
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Handshake: "${t}"`, url: `https://app.joinhandshake.com/stu/postings?query=${enc(t)}` })),
@@ -111,8 +114,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'AICTE Internship Portal',
     homepage: 'https://internship.aicte-india.org/',
     description: "Government of India's internship portal for students of AICTE-approved institutions.",
-    accessNotes: `${NO_API} Requires a student login.`,
-    loginRequired: true,
+    accessNotes: 'Its listings load from an address that its robots.txt disallows. Applying needs a student login.',
+    policy: { decision: 'robots_disallowed', url: 'https://internship.aicte-india.org/robots.txt' },
     regions: ['India'],
     internshipFocused: true,
     links: () => [{ label: 'AICTE Internship Portal', url: 'https://internship.aicte-india.org/' }],
@@ -122,7 +125,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'HiringCafe',
     homepage: 'https://hiringcafe.com/',
     description: 'Job search engine that indexes company career pages.',
-    accessNotes: NO_API,
+    accessNotes: 'The site refused our request to read its terms, so permission could not be confirmed.',
+    policy: { decision: 'needs_authorization', url: 'https://hiring.cafe/terms-and-conditions' },
     regions: ['Worldwide'],
     links: (q) =>
       linkRoles(q).map((t) => ({
@@ -135,7 +139,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Welcome to the Jungle',
     homepage: 'https://www.welcometothejungle.com/',
     description: 'Startup and tech jobs, strong in France and Europe.',
-    accessNotes: NO_API,
+    accessNotes: 'Its terms forbid software, scripts and robots that scrape or copy the site.',
+    policy: { decision: 'terms_restricted', url: 'https://www.welcometothejungle.com/en/pages/terms' },
     regions: ['Europe', 'France', 'United States'],
     links: (q) =>
       linkRoles(q).map((t) => ({
@@ -148,7 +153,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Wellfound',
     homepage: 'https://wellfound.com/',
     description: 'Startup jobs (formerly AngelList Talent).',
-    accessNotes: NO_API,
+    accessNotes: 'Its terms forbid harvesting or scraping content, except by public search engines.',
+    policy: { decision: 'terms_restricted', url: 'https://wellfound.com/terms' },
     regions: ['Worldwide'],
     // Wellfound's own search needs a login, so the link is a Google search of its public job pages.
     links: (q) => [
@@ -161,7 +167,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Y Combinator – Work at a Startup',
     homepage: 'https://www.workatastartup.com/',
     description: 'Jobs and internships at YC-funded startups.',
-    accessNotes: NO_API,
+    accessNotes: 'Y Combinator’s terms forbid data mining, robots and scraping. Many YC startups are still read directly from their own job boards (see Company career boards).',
+    policy: { decision: 'terms_restricted', url: 'https://www.ycombinator.com/legal/' },
     regions: ['United States', 'Remote', 'Worldwide'],
     links: (q) => [
       ...linkRoles(q).map((t) => ({ label: `Work at a Startup via Google: "${t} intern"`, url: google('workatastartup.com/jobs', `"${t} intern"`) })),
@@ -174,7 +181,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Startup.jobs',
     homepage: 'https://startup.jobs/',
     description: 'Startup job board.',
-    accessNotes: NO_API,
+    accessNotes: 'The site refused our request to read its terms, so permission could not be confirmed.',
+    policy: { decision: 'needs_authorization', url: 'https://startup.jobs/terms' },
     regions: ['Worldwide'],
     links: (q) => linkRoles(q).map((t) => ({ label: `Startup.jobs: "${t} intern"`, url: `https://startup.jobs/?q=${enc(`${t} intern`)}` })),
   }),

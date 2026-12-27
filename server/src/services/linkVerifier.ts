@@ -21,7 +21,7 @@ export async function checkUrl(url: string, previousFailCount = 0, fetchImpl: ty
     return { status: 'unverified', note: 'Link is not a public web address.', failCount: previousFailCount };
   }
   if (!(await robotsAllows(url, fetchImpl))) {
-    return { status: 'unverified', note: "The site's robots.txt does not allow automated checks.", failCount: previousFailCount };
+    return { status: 'unverified', note: "The site does not allow automated checks. Open the link to confirm.", failCount: previousFailCount };
   }
   let res: Response;
   try {

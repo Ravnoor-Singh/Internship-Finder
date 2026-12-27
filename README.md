@@ -84,6 +84,7 @@ Server-only scripts (run inside `server/`):
 |---|---|
 | `npm run typecheck` | Type-checks the server |
 | `npm run test:live` | Checks every searchable source against the real providers (see [Testing](#testing)) |
+| `npm run bench:search --prefix server` | Times whole live searches against an in-memory database ([report](docs/scrapling-performance-report.md)) |
 | `npm run audit:duplicates` | Read-only report of duplicate or possibly mis-merged jobs in your database (see [Duplicate listings](#duplicate-listings)) |
 | `npm run backfill:identities` | Records duplicate-protection keys for older jobs. Dry run by default; add `-- --apply` to write |
 
@@ -134,15 +135,17 @@ The app shows each source's **verified** state. It comes from real requests to t
 | **No results** | The last real request worked but returned no listings |
 | **Not tested** | Implemented and ready, but not queried yet |
 | **Rate limited** | The provider refused more requests for now. Cached results and search links are used meanwhile |
-| **Login required** | The site needs a login (Handshake, AICTE), so it is never searched automatically. Search links open it for you to sign in |
+| **Terms restricted** | The site's terms do not allow automated collection. Search links only |
+| **Robots disallowed** | The site's `robots.txt` does not allow reading its listings. Search links only |
+| **Needs authorization** | We could not confirm that automated reading is allowed. Search links only |
+| **Login required** | The site needs a login (Handshake), so it is never searched automatically. Search links open it for you to sign in |
 | **Needs configuration** | Implemented, but not set up on this server yet (the scraping service's address and token are missing) |
-| **Not permitted** | The site refuses automated reading. This is never worked around; its search links stay available |
+| **Not permitted** | A site we do read has started to refuse it. This is never worked around; its search links stay available |
 | **Structure changed** | The page layout changed, so listings cannot be read until its reader is updated |
-| **External search** | No permitted direct access. Opens targeted search links; listings are not imported |
 | **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
 | **Temporarily unavailable** | Failed 3 times in a row |
 
-The **Job sources** page shows a health table with each source's integration type (official API, public feed, permitted scraping, or external search), its status, its **last check** (the last request that worked, with the last time it found listings, and any failed attempt since) and its results. Each automatically read source has a **Test connection** button; link-only sources list their search links for your roles instead. Every source has a **Search on site** link that opens the source's own search for your roles. **Refresh sources** tests them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
+The **Job sources** page shows a health table with each source's integration type (official API, public feed, permitted scraping, or external search), its status, its **last check** (the last request that worked, with the last time it found listings, and any failed attempt since) and its results. Each automatically read source has a **Test connection** button; link-only sources list their search links for your roles and a **Policy details** link to the rule behind the decision. Every source has a **Search on site** link that opens the source's own search for your roles. **Refresh sources** tests them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
 
 ### Searched directly (free, no key needed)
 
@@ -153,7 +156,7 @@ The **Job sources** page shows a health table with each source's integration typ
 | **Simplify** | Public `listings.json` in the SimplifyJobs GitHub repos | US/Canada internships and new-grad roles. Active listings only, linking to the employer's page. Cached 6 h |
 | **Remotive** | Official public API | Remote jobs. Cached 6 h (Remotive asks for about 4 requests a day). Listings are delayed 24 h by Remotive |
 | **Remote OK** | Official public JSON API | Remote jobs. Links back to Remote OK as its terms require. Cached 2 h |
-| **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Groww and more, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
+| **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Mistral, Rubrik, Groww and more: 79 employers, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
 
 | **Hasjob** | Permitted scraping | India-focused startup board. Needs the scraping service. Cached 1 h by the service |
 | **Python.org jobs** | Permitted scraping | Python jobs worldwide. Needs the scraping service. Cached 1 h by the service |
@@ -162,9 +165,9 @@ Hasjob and Python.org are read by a small internal Python service built with [Sc
 
 ### External search (links only)
 
-Internshala, LinkedIn, Indeed, Glassdoor, Handshake, AICTE, HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator and Startup.jobs do not permit automated collection, or we could not confirm that they do. The app **does not scrape them**. It builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**.
+Internshala, LinkedIn, Indeed, Glassdoor, Handshake, AICTE, HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator and Startup.jobs do not permit automated collection, or we could not confirm that they do. The app **does not scrape them**. It builds search links from your roles and preferences that open the site directly. If you find a listing you like there, add it with **Import job** and type its details: the app does not open these sites for imports or link checks either.
 
-[docs/SOURCES.md](docs/SOURCES.md) records the decision, terms, limits and cache time for every source, and how to maintain or add one.
+[docs/SOURCES.md](docs/SOURCES.md) records the limits and cache time of every source, and how to maintain or add one. [docs/source-compliance-matrix.md](docs/source-compliance-matrix.md) has the evidence behind each decision.
 
 ### How a search stays fast
 
@@ -252,7 +255,7 @@ internship-finder/
 │       ├── hooks/            # useAuth, useJobActions, useLiveSearch
 │       └── lib/              # axios client, shared types, formatting
 ├── scraper-service/          # Python: FastAPI + Scrapling, optional (own README)
-├── docs/SOURCES.md           # access decision per job source
+├── docs/                     # source decisions, compliance matrix, performance report
 └── server/                   # Express 5 + Mongoose 9 + Zod
     ├── src/
     │   ├── config/           # env validation, database, matching weights
@@ -320,7 +323,7 @@ This runs the server suite (Vitest and Supertest) against a throwaway in-memory 
 - CV-skill phrases (and that only those reach providers)
 - Listing link safety (no `javascript:`, private or search-result links) and the Job sources page's dates
 
-Two tests (link verification and manual import) look up `example.com`, so they need internet access to pass.
+Some tests (link verification and manual import) look up `example.com`, so they need internet access to pass.
 
 All adapter and search tests use **mocked** provider responses. They prove the mapping and pipeline logic, not that the live provider is up or unchanged. Mocked data is never stored or shown as real results.
 
@@ -418,8 +421,8 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 
 ## Known limitations
 
-- **Many big platforms are search links only.** Internshala, LinkedIn, Indeed, Glassdoor and the startup boards do not permit automated collection. Their listings only enter the app through manual import (paste a listing's URL into **Import job**).
-- **The sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
+- **Many big platforms are search links only.** Internshala, LinkedIn, Indeed, Glassdoor and the startup boards do not permit automated collection. Their listings only enter the app through **Import job**, where you type the details.
+- **The sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards include some employers in Europe and India but few open internships in India. For more on-site roles, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
 - **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
 - **Provider formats can change.** Adapters are tested against recorded responses. Run `npm run test:live` now and then to catch changes.
 - **Remotive listings are delayed by 24 hours** by Remotive itself.

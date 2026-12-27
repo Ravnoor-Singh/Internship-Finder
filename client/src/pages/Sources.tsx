@@ -35,7 +35,7 @@ function CheckTimes({ s }: { s: SourceInfo }) {
   );
 }
 
-const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'structure_changed', 'error', 'unavailable', 'needs_key', 'not_permitted', 'external', 'login_required'];
+const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'structure_changed', 'error', 'unavailable', 'needs_key', 'not_permitted', 'external', 'needs_authorization', 'login_required', 'robots_disallowed', 'terms_restricted'];
 
 export default function Sources() {
   const qc = useQueryClient();
@@ -126,7 +126,12 @@ export default function Sources() {
                           {s.name} <ExternalLink className="size-3 text-zinc-400" />
                         </a>
                         <p className="mt-0.5 text-xs text-zinc-500">{s.method} · {s.regions.join(', ')}</p>
-                        <p className="mt-1 max-w-md text-xs text-zinc-500">{s.accessNotes}</p>
+                        <p className="mt-1 max-w-md text-xs text-zinc-500">
+                          {s.accessNotes}
+                          {s.policyUrl && (
+                            <> <a href={s.policyUrl} target="_blank" rel="noopener noreferrer" className="link underline" aria-label={`Policy details for ${s.name}`}>Policy details</a></>
+                          )}
+                        </p>
                       </td>
                       <td className="px-4 py-3">
                         <SourceStatusBadge status={s.status} />
@@ -195,7 +200,7 @@ export default function Sources() {
       )}
       <p className="mt-4 text-xs text-zinc-500">
         "Test connection" sends one real request with a broad internship query ("Software Engineer Intern") and records the result. A source is only marked Searchable after it has
-        returned real listings. Sites that don't allow automated reading show search links instead: open one, then paste a listing you like into Import job. Provider responses are cached for 1–6 hours to
+        returned real listings. Sites that don't allow automated reading show search links instead: open one, then add a listing you like with Import job. Provider responses are cached for 1–6 hours to
         respect rate limits.
       </p>
     </div>

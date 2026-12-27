@@ -50,6 +50,12 @@ export interface SourceContext {
   http: HttpClient;
 }
 
+/** Why a platform's listings are not imported, and the page that says so (evidence: docs/source-compliance-matrix.md). */
+export interface AccessPolicy {
+  decision: 'terms_restricted' | 'robots_disallowed' | 'login_required' | 'needs_authorization';
+  url: string;
+}
+
 /** `scrape`: public pages read by the Scrapling service, only where the site allows it. */
 export type SourceMode = 'api' | 'feed' | 'scrape' | 'external';
 
@@ -71,8 +77,8 @@ export interface SourceAdapter {
   /** Which of the required environment variables are not set right now. */
   missingCredentials?: () => string[];
   regions: string[];
-  /** External platforms only: the site needs a login to search or view listings. */
-  loginRequired?: boolean;
+  /** Link-only platforms: the reason nothing is imported. */
+  policy?: AccessPolicy;
   /** How it is accessed, when the mode alone does not say it (e.g. "Aggregator API"). */
   method?: string;
   internshipFocused?: boolean;

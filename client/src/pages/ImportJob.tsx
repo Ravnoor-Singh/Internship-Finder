@@ -78,7 +78,7 @@ export default function ImportJob() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card className="p-5">
-            <SectionTitle title="1. Paste the link" description="We read the page once, only if the site's robots.txt allows it. Pages behind a login cannot be read — just type the details." />
+            <SectionTitle title="1. Paste the link" description="We read the page once, only if the site allows it. LinkedIn, Internshala and similar sites do not, and pages behind a login cannot be read: just type the details." />
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
                 <Link2 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" aria-hidden />

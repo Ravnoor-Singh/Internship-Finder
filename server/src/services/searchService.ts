@@ -369,7 +369,8 @@ export function sourceCatalog() {
     configured: a.mode === 'external' || !missingCredentials(a).length,
     /** Can be queried from the server right now (implemented, keys present). */
     runnable: a.mode !== 'external' && !missingCredentials(a).length && Boolean(a.search),
-    method: a.method ?? (a.loginRequired ? 'External search (login required)' : METHOD[a.mode]),
+    method: a.method ?? METHOD[a.mode],
+    policyUrl: a.policy?.url,
   }));
 }
 

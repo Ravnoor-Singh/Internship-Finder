@@ -149,6 +149,8 @@ export interface SourceInfo {
   /** Verified integration state, from real requests to the provider. */
   status: SourceStatus;
   statusNote: string;
+  /** Link-only sites: the page behind the decision not to import. */
+  policyUrl?: string;
   lastRunAt?: string;
   lastSuccessAt?: string;
   lastResultsAt?: string;
@@ -173,7 +175,7 @@ export interface SearchCoverage {
   failed?: { query: string; reason: string }[];
 }
 
-export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'not_permitted' | 'structure_changed' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';
+export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'terms_restricted' | 'robots_disallowed' | 'needs_authorization' | 'not_permitted' | 'structure_changed' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';
 
 export interface SourceTestResult {
   key: string;

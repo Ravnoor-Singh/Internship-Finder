@@ -10,7 +10,7 @@ import { isRelevant, type RawJob, type SearchQuery, type SourceAdapter } from '.
  * Websites read by the separate Python service (scraper-service/, Scrapling).
  * One adapter per website, so each has its own health status. The service
  * returns a site's whole internship list: no role, skill or user data is sent.
- * Which sites may be read, and why, is in docs/SOURCES.md.
+ * Which sites may be read, and why, is in docs/source-compliance-matrix.md.
  */
 
 /** Mirrors scraper-service/app/models.py. */

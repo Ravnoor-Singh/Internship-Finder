@@ -271,7 +271,7 @@ export default function Preferences() {
                           <span className="mt-1 block text-xs text-amber-800">Adds search links. Its listings are not available on this server yet.</span>
                         ) : s.status === 'needs_key' ? (
                           <span className="mt-1 block text-xs text-amber-800">Not available on this server yet.</span>
-                        ) : s.status === 'external' ? (
+                        ) : s.mode === 'external' ? (
                           <span className="mt-1 block text-xs text-zinc-500">Adds search links after each search. Listings are not imported.</span>
                         ) : s.status === 'error' || s.status === 'unavailable' ? (
                           <span className="mt-1 block text-xs text-red-700">{s.lastError ?? s.statusNote}</span>
@@ -284,7 +284,7 @@ export default function Preferences() {
                 })}
               </div>
               <p className="mt-3 text-xs text-zinc-500">
-                <span className="font-medium text-zinc-700">External search</span> sites do not allow automated access, so they only add prepared search links. <Link to="/sources" className="link">Check source health</Link>
+                Sites marked as restricted, robots disallowed, login required or needing authorization are not read automatically. They only add prepared search links. <Link to="/sources" className="link">Check source health</Link>
               </p>
             </>
           )}

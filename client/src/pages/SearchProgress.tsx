@@ -168,7 +168,7 @@ export default function SearchProgress() {
         </Card>
 
         <Card className="p-5">
-          <SectionTitle title="Search these sites yourself" description="These platforms do not allow automated access. Open the prepared searches; if you find a good role, add it with Import a job." />
+          <SectionTitle title="Search these sites yourself" description="These platforms do not allow automated access, or we could not confirm it. Open the prepared searches; if you find a good role, add it with Import a job." />
           {!external.length && <p className="text-sm text-zinc-500">No external-only sources selected.</p>}
           <div className="space-y-4">
             {external.map((x) => (

@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, CheckCircle2, CircleDashed, ExternalLink, FileWarning, Gauge, KeyRound, Lock, SearchX, XCircle } from 'lucide-react';
+import { AlertTriangle, Ban, Bot, CheckCircle2, CircleDashed, ExternalLink, FileWarning, Gauge, KeyRound, Lock, Scale, SearchX, ShieldQuestion, XCircle } from 'lucide-react';
 import type { SourceStatus } from '../lib/types';
 import { Badge } from './ui';
 
@@ -9,6 +9,9 @@ export const SOURCE_STATUS: Record<SourceStatus, { label: string; tone: 'green' 
   needs_key: { label: 'Needs configuration', tone: 'amber', icon: KeyRound, help: 'Implemented, but not set up on this server yet. It is skipped until then.' },
   external: { label: 'External search', tone: 'neutral', icon: ExternalLink, help: 'Opens a targeted search on the website. Its listings are not imported into your dashboard.' },
   login_required: { label: 'Login required', tone: 'neutral', icon: Lock, help: 'The site needs a login, so it is never searched automatically. Its search links open the site for you to sign in.' },
+  terms_restricted: { label: 'Terms restricted', tone: 'neutral', icon: Scale, help: 'The site’s terms do not allow automated collection. Its search links open the site for you.' },
+  robots_disallowed: { label: 'Robots disallowed', tone: 'neutral', icon: Bot, help: 'The site’s robots.txt does not allow reading its listings. Its search links open the site for you.' },
+  needs_authorization: { label: 'Needs authorization', tone: 'neutral', icon: ShieldQuestion, help: 'Permission could not be confirmed, so the site is not read. Its search links open the site for you.' },
   not_permitted: { label: 'Not permitted', tone: 'neutral', icon: Ban, help: 'The site does not allow automated reading. We never work around that; its search links are still available.' },
   structure_changed: { label: 'Structure changed', tone: 'amber', icon: FileWarning, help: 'The page layout changed, so its listings cannot be read until the reader is updated. Other sources still work.' },
   rate_limited: { label: 'Rate limited', tone: 'amber', icon: Gauge, help: 'The provider refused more requests for now. Cached results and search links are used until it recovers.' },

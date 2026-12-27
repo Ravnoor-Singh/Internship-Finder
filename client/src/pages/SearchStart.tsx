@@ -57,7 +57,7 @@ export default function SearchStart() {
   const running = history.data?.items.find((h) => h.status === 'running');
   const groups: { title: string; desc: string; mode: SourceInfo['mode'][] }[] = [
     { title: 'Searched directly', desc: 'Official APIs, public feeds, company career boards and job boards that permit reading. Results appear as each one answers.', mode: ['api', 'feed', 'scrape'] },
-    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself.', mode: ['external'] },
+    { title: 'External search', desc: 'These sites do not allow automated access, or we could not confirm it. We prepare targeted search links you open yourself.', mode: ['external'] },
   ];
 
   return (

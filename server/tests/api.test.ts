@@ -260,10 +260,10 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.remoteok).toMatchObject({ status: 'error', consecutiveFailures: 1 });
     expect(byKey.remoteok.lastError).toMatch(/503/);
     for (const removed of ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble']) expect(byKey[removed]).toBeUndefined();
-    expect(byKey.linkedin).toMatchObject({ status: 'external', mode: 'external', runnable: false, missingCredentials: [] });
-    expect(byKey.handshake).toMatchObject({ status: 'login_required', runnable: false, method: 'External search (login required)' });
+    expect(byKey.linkedin).toMatchObject({ status: 'terms_restricted', mode: 'external', runnable: false, missingCredentials: [], policyUrl: 'https://www.linkedin.com/legal/user-agreement' });
+    expect(byKey.handshake).toMatchObject({ status: 'login_required', runnable: false, method: 'External search links' });
     // The startup boards keep their search links.
-    expect(byKey.wellfound).toMatchObject({ status: 'external', mode: 'external', runnable: false });
+    expect(byKey.wellfound).toMatchObject({ status: 'terms_restricted', mode: 'external', runnable: false });
     expect((byKey.wellfound.externalLinks as unknown[]).length).toBeGreaterThan(0);
     // Never queried in this test run, so it must not claim to work.
     expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
