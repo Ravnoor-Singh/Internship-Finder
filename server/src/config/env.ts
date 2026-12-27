@@ -25,7 +25,8 @@ const schema = z.object({
     // The token travels in a header: plain http is only acceptable on this machine.
     .refine((u) => !u.startsWith('http:') || ['localhost', '127.0.0.1'].includes(new URL(u).hostname), 'must use https (http is allowed for localhost only)'),
   SCRAPLING_SERVICE_TOKEN: z.string().trim().default(''),
-  SCRAPLING_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(35_000),
+  /** Long enough for a sleeping free instance to wake up (about a minute) and then read the site. */
+  SCRAPLING_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(90_000),
   SIMPLIFY_REPOS: z
     .string()
     .default('SimplifyJobs/Summer2027-Internships@dev,SimplifyJobs/New-Grad-Positions@dev'),

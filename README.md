@@ -106,7 +106,7 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
 | `SCRAPLING_SERVICE_URL` | optional | Address of the Python scraping service ([scraper-service/](scraper-service/README.md)). `https` only, except on localhost. Empty = its two sources are skipped |
 | `SCRAPLING_SERVICE_TOKEN` | optional | Shared secret for that service, at least 24 characters, the same value on both sides |
-| `SCRAPLING_SERVICE_TIMEOUT_MS` | – | How long to wait for it, default `35000` |
+| `SCRAPLING_SERVICE_TIMEOUT_MS` | – | How long to wait for it, default `90000` (a sleeping free instance needs about a minute to wake) |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
 | `AI_API_KEY` / `AI_MODEL` | optional | Anthropic API key. If set, Claude improves CV analysis. Without it, a built-in rule-based analyzer is used |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | optional | Email for password resets and job alerts. If `SMTP_HOST` is empty, reset links are printed to the server console |

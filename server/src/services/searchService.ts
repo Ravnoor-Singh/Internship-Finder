@@ -14,7 +14,7 @@ import { loadMatchContext } from './userContext.js';
 import { loadRates } from './fxService.js';
 import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
-import { SOURCE_TIMEOUT_MS, UNAVAILABLE_AFTER, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
+import { UNAVAILABLE_AFTER, missingCredentials, recordFailure, recordSuccess, sourceStatus, sourceTimeoutMs, withTimeout } from './sourceHealth.js';
 
 const running = new Set<string>(); // userIds with a search in progress in this instance
 
@@ -231,7 +231,7 @@ async function runSearch(
     }
     await setSource(adapter.key, { status: 'running' });
     try {
-      const results = await withTimeout(adapter.search!(query, ctx), Math.min(SOURCE_TIMEOUT_MS, remaining), `${adapter.name} timed out`);
+      const results = await withTimeout(adapter.search!(query, ctx), Math.min(sourceTimeoutMs(adapter), remaining), `${adapter.name} timed out`);
       const answeredMs = Date.now() - started;
       fetched += results.length;
       // Internships first, newest first, so the first chunk holds the most useful listings.

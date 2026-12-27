@@ -55,6 +55,6 @@ Any host that runs a container works (Render, Railway, Fly.io, Google Cloud Run.
 5. In the Vercel project of the web app, set `SCRAPLING_SERVICE_URL` (the service's `https` address) and `SCRAPLING_SERVICE_TOKEN` (the same token) for Production, then redeploy.
 6. Open **Job sources** in the app and press **Test connection** on Hasjob and Python.org.
 
-Free plans often put an idle service to sleep. The first search after that may show these two sources as timed out; other sources are not affected.
+Free plans put an idle service to sleep (Render: after 15 minutes). The first search after that waits about a minute for these two sources; the results of all others are shown meanwhile.
 
 **Change the token:** set the new one on both sides and redeploy both. **Switch off:** remove `SCRAPLING_SERVICE_URL` in Vercel and redeploy.

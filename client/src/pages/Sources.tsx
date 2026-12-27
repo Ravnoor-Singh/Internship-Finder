@@ -45,7 +45,7 @@ export default function Sources() {
   const [testing, setTesting] = useState<string | null>(null);
 
   const testOne = useMutation({
-    mutationFn: async (key: string) => (await api.post<{ result: SourceTestResult }>(`/sources/${key}/test`)).data.result,
+    mutationFn: async (key: string) => (await api.post<{ result: SourceTestResult }>(`/sources/${key}/test`, undefined, { timeout: 120_000 })).data.result,
     onMutate: (key) => setTesting(key),
     onSuccess: (r) => {
       setResults((prev) => ({ ...prev, [r.key]: r }));

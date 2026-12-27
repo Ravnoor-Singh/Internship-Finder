@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import { JobSource } from '../models/index.js';
 import type { SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
 import { UpstreamError } from '../utils/http.js';
@@ -159,7 +160,9 @@ export function probeQuery(): SearchQuery {
   });
 }
 
-export const SOURCE_TIMEOUT_MS = 45_000;
+const SOURCE_TIMEOUT_MS = 45_000;
+/** The scraping service may first have to wake up, so it gets its own limit. */
+export const sourceTimeoutMs = (a: SourceAdapter) => (a.mode === 'scrape' ? env.SCRAPLING_SERVICE_TIMEOUT_MS + 1000 : SOURCE_TIMEOUT_MS);
 
 export function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -222,7 +225,7 @@ export async function testSource(a: SourceAdapter, ctx: SourceContext): Promise<
   if (missing.length) return { ...base, ...sourceStatus(a) };
   const started = Date.now();
   try {
-    const jobs = await withTimeout(a.search(probeQuery(), ctx), SOURCE_TIMEOUT_MS, `${a.name} timed out after ${SOURCE_TIMEOUT_MS / 1000}s`);
+    const jobs = await withTimeout(a.search(probeQuery(), ctx), sourceTimeoutMs(a), `${a.name} timed out after ${Math.round(sourceTimeoutMs(a) / 1000)}s`);
     const durationMs = Date.now() - started;
     await recordSuccess(a, jobs.length, durationMs, 'test');
     const h = await JobSource.findOne({ key: a.key }).lean();
