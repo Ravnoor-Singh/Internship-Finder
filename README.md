@@ -76,7 +76,7 @@ If `MONGODB_URI` is empty, the server starts a **built-in local MongoDB** (via `
 | `npm run dev` | Runs API (`tsx watch`) and web app (Vite) together |
 | `npm run build` | Compiles the server to `server/dist` and builds the client to `client/dist` |
 | `npm start` | Starts the compiled server |
-| `npm test` | Runs the server test suite |
+| `npm test` | Runs the server and page tests |
 
 Server-only scripts (run inside `server/`):
 
@@ -145,7 +145,7 @@ The app shows each source's **verified** state. It comes from real requests to t
 | **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
 | **Temporarily unavailable** | Failed 3 times in a row |
 
-The **Job sources** page shows a health table with each source's integration type (official API, public feed, permitted scraping, or external search), its status, its **last check** (the last request that worked, with the last time it found listings, and any failed attempt since) and its results. Each automatically read source has a **Test connection** button; link-only sources list their search links for your roles and a **Policy details** link to the rule behind the decision. Every source has a **Search on site** link that opens the source's own search for your roles. **Refresh sources** tests them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
+The **Job sources** page shows a health table with each source's integration type (official API, public feed, Scrapling, or external search / manual import), its status, its **last check** (the last request that worked, with the last time it found listings, and any failed attempt since) and its results. Each automatically read source has a **Test connection** button. Link-only sources have **Check access status** instead: it shows the recorded decision, the rule behind it and what permission would be needed, and sends no request to the site. Every source has a **Search on site** link that opens the source's own search for your roles. **Refresh sources** tests all readable sources, three at a time, and sums up how many returned listings, were empty, failed or were not tested. A test runs one real, broad "Software Engineer Intern" query, shows up to three of the listings it found and records the outcome. It says so when a saved answer was reused or the list is partial, and saves no listing. A source that answers "too many requests" is left alone for five minutes. Every search updates the same health record, and one failing source never stops the others.
 
 ### Searched directly (free, no key needed)
 
@@ -158,8 +158,8 @@ The **Job sources** page shows a health table with each source's integration typ
 | **Remote OK** | Official public JSON API | Remote jobs. Links back to Remote OK as its terms require. Cached 2 h |
 | **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Mistral, Rubrik, Groww and more: 79 employers, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
 
-| **Hasjob** | Permitted scraping | India-focused startup board. Needs the scraping service. Cached 1 h by the service |
-| **Python.org jobs** | Permitted scraping | Python jobs worldwide. Needs the scraping service. Cached 1 h by the service |
+| **Hasjob** | Scrapling | India-focused startup board. Needs the scraping service. Cached 1 h by the service |
+| **Python.org jobs** | Scrapling | Python jobs worldwide. Needs the scraping service. Cached 1 h by the service |
 
 Hasjob and Python.org are read by a small internal Python service built with [Scrapling](https://github.com/D4Vinci/Scrapling). It only reads the sites on its allowlist, obeys `robots.txt`, uses no browser and never works around logins, CAPTCHAs or blocks. Both boards are small: expect a handful of internships, not hundreds. The app works fully without it.
 
@@ -304,7 +304,7 @@ All routes are under `/api`. Everything except `/health` and the public `/auth` 
 npm test
 ```
 
-This runs the server suite (Vitest and Supertest) against a throwaway in-memory MongoDB, with every external key blanked. It covers:
+This runs two suites. The page tests (`npm test --prefix client`) check the Job sources page: samples, empty, failed, restricted and not-set-up sources. The server suite (Vitest and Supertest) uses a throwaway in-memory MongoDB, with every external key blanked. It covers:
 
 - Registration, login, sessions, password reset, and route protection
 - PDF and DOCX CV parsing, analysis, editing, replacement and deletion, and rejection of wrong or disguised files
@@ -320,6 +320,7 @@ This runs the server suite (Vitest and Supertest) against a throwaway in-memory 
 - Progressive search with sources of different speed, failing sources, the pause after repeated failures, and recent listings
 - Bulk storing (same merging as one by one, races between instances) and the shared cache with its cross-instance lease
 - The scraping service client: mapping, refusals, and that no search terms are sent
+- Connection tests: counts, samples, reused answers, timeouts, rate-limit pauses, and that link-only sites are never contacted
 - CV-skill phrases (and that only those reach providers)
 - Listing link safety (no `javascript:`, private or search-result links) and the Job sources page's dates
 
