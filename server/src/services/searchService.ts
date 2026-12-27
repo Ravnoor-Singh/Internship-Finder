@@ -282,7 +282,7 @@ async function runSearch(
   await notify(userId, {
     type: 'search_completed',
     title: 'Search finished',
-    body: `Found ${found.all.size} unique listings, ${found.relevant.size} relevant to you.`,
+    body: `Compared ${found.all.size} unique listings, ${found.relevant.size} relevant to you.`,
     link: `/search/${historyId}`,
   }, { emailEligible: false });
 }

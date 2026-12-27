@@ -356,6 +356,7 @@ async function storeBatch(raws: RawJob[], sourceKey: string, sourceName: string)
   const ids = new Set<string>();
   const oneByOne: RawJob[] = [];
   const keysOf = new Map<string, { job: JobDoc; raw: RawJob }>();
+  const stored: { job: JobDoc; raw: RawJob }[] = [];
   const now = new Date();
   for (const { raw, n } of items) {
     const keys = identityKeys(n);
@@ -376,6 +377,7 @@ async function storeBatch(raws: RawJob[], sourceKey: string, sourceName: string)
       index(job);
     }
     for (const k of keys) if (!claimed.has(k)) keysOf.set(k, { job, raw });
+    stored.push({ job, raw });
     ids.add(String(job._id));
   }
 
@@ -406,7 +408,7 @@ async function storeBatch(raws: RawJob[], sourceKey: string, sourceName: string)
     if (known.length) {
       await Job.bulkSave(known).catch(async () => {
         // Another instance changed one of them meanwhile: merge each on its own, which retries.
-        for (const { raw } of items) if (known.some((j) => j.canonicalUrl === canonicalizeUrl(cleanListingUrl(raw.applyUrl)))) oneByOne.push(raw);
+        for (const { job, raw } of stored) if (known.includes(job)) oneByOne.push(raw);
       });
     }
   } catch (err) {
@@ -452,7 +454,11 @@ function applyListing(existing: JobDoc, n: ReturnType<typeof normaliseRaw>) {
   const sameListing = existing.sources.find((s) => s.source === n.sourceRef.source && s.externalId === n.sourceRef.externalId);
   const ref = sameListing ?? existing.sources.find((s) => s.source === n.sourceRef.source);
   if (ref) ref.lastSeenAt = now;
-  else existing.sources.push({ ...n.sourceRef, firstSeenAt: now, lastSeenAt: now });
+  else {
+    existing.sources.push({ ...n.sourceRef, firstSeenAt: now, lastSeenAt: now });
+    // A push alone does not check the version: without this, two instances could add the same source twice.
+    if (!existing.isNew) existing.increment();
+  }
 
   // A source re-delivering its own listing is authoritative for it: when only that source knows
   // the job, take its current title and company, so a corrected parser fixes listings stored earlier.

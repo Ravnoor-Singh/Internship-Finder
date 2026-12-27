@@ -52,7 +52,7 @@ function toNumber(raw: string, suffix?: string): number {
 
 /** Parses free-text pay such as "$40k - $60k", "₹10,000 /month", "€1.200 per month", "Unpaid". */
 export function parseStipend(raw: string | undefined | null, fallbackCurrency?: string): StipendInfo {
-  const text = (raw ?? '').trim();
+  const text = (raw ?? '').trim().slice(0, 300); // the number pattern below is slow on very long digit runs
   if (!text) return { period: 'unknown', disclosed: false, unpaid: false };
   if (/\bunpaid\b|\bno stipend\b|\bvolunteer\b/i.test(text)) return { period: 'unknown', disclosed: true, unpaid: true, raw: text };
   if (/not disclosed|undisclosed|competitive|negotiable|performance based|doe\b/i.test(text) && !/\d/.test(text)) {
@@ -130,7 +130,7 @@ export function inferDuration(text: string): string {
 }
 
 export function inferExperienceText(text: string): string {
-  const m = text.match(/\b(\d+)\s*\+?\s*(?:-|to)?\s*(\d+)?\s*\+?\s*years?\b[^.\n]{0,60}\bexperience\b/i);
+  const m = text.match(/\b(\d{1,2})\s*\+?\s*(?:-|to)?\s*(\d{1,2})?\s*\+?\s*years?\b[^.\n]{0,60}\bexperience\b/i);
   return m ? m[0].trim().slice(0, 120) : '';
 }
 

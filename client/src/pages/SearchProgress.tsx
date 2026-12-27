@@ -103,7 +103,7 @@ export default function SearchProgress() {
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             ['Listings fetched', s.totals.fetched],
-            ['Unique after merging', s.totals.unique],
+            ['Unique listings compared', s.totals.unique],
             ['Relevant to you', s.totals.relevant],
             ['New since last time', s.totals.newMatches],
           ].map(([k, v]) => (

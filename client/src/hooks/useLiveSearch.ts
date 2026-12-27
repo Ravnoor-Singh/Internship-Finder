@@ -28,8 +28,12 @@ export function useLiveSearch(id: string | undefined) {
     enabled: Boolean(id),
     queryFn: async () => (await api.get<{ search: SearchRecord }>(`/searches/${id}`)).data.search,
     // Quick until the first listings are there, then once a second. Stops once the search
-    // has ended, and while requests are failing (the error state offers a retry).
-    refetchInterval: ({ state }) => (state.status === 'error' || (state.data && isFinished(state.data)) ? false : state.data?.totals.unique ? 1000 : 350),
+    // has ended. After a failed request it slows down, and stops if nothing was ever loaded (the error state offers a retry).
+    refetchInterval: ({ state }) => {
+      if (state.data && isFinished(state.data)) return false;
+      if (state.status === 'error') return state.data ? 5000 : false;
+      return state.data?.totals.unique ? 1000 : 350;
+    },
     retry: (count, err) => !(err instanceof AxiosError && err.response?.status === 404) && count < 2,
   });
   const s = q.data;

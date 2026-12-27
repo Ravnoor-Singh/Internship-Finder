@@ -9,6 +9,7 @@ import { ApiCache, Job, JobIdentity, JobMatch, JobSource, SearchHistory } from '
 import { UpstreamError } from '../src/utils/http.js';
 import { createSharedCache } from '../src/services/sharedCache.js';
 import { identityKeys, normaliseRaw, upsertJob, upsertJobs, upsertJobAsSeparateInstance } from '../src/services/jobStore.js';
+import { inferDuration, parseStipend } from '../src/utils/jobParse.js';
 import { startSearch } from '../src/services/searchService.js';
 import { setRatesForTest } from '../src/services/fxService.js';
 import { ADAPTERS } from '../src/integrations/sources/index.js';
@@ -185,6 +186,41 @@ describe('storing many listings at once', () => {
     await Promise.all([upsertJobs(jobs, 'race', 'Race'), ...jobs.map((j) => upsertJobAsSeparateInstance(j, 'race', 'Race'))]);
     expect(await Job.countDocuments()).toBe(30);
     expect(await JobIdentity.countDocuments({ state: 'pending' })).toBe(0);
+  });
+
+  it('adds a new source once when two instances deliver it at the same moment', async () => {
+    const at = (s: string) => listing(s, 1, { company: 'Acme', location: 'Pune, India' });
+    for (let i = 0; i < 15; i++) {
+      await clearDb();
+      await upsertJobs([at('a')], 'a', 'A');
+      await Promise.all([upsertJobs([at('b')], 'b', 'B'), upsertJobAsSeparateInstance(at('b'), 'b', 'B')]);
+      expect((await Job.find().lean()).map((j) => j.sources.map((s) => s.source))).toEqual([['a', 'b']]);
+    }
+  });
+
+  it('still saves an update when another instance changed the job meanwhile', async () => {
+    const at = (s: string, over = {}) => listing(s, 1, { company: 'Acme', location: 'Pune, India', ...over });
+    await upsertJobs([at('a')], 'a', 'A');
+    await upsertJobs([at('b')], 'b', 'B');
+    const bulkSave = Job.bulkSave;
+    Job.bulkSave = async function (this: typeof Job, ...args: Parameters<typeof bulkSave>) {
+      await Job.collection.updateMany({}, { $inc: { __v: 1 } });
+      return bulkSave.apply(this, args);
+    } as typeof bulkSave;
+    try {
+      await upsertJobs([at('b', { deadline: new Date('2030-01-01') })], 'b', 'B');
+    } finally {
+      Job.bulkSave = bulkSave;
+    }
+    expect((await Job.findOne().lean())!.deadline).toEqual(new Date('2030-01-01'));
+  });
+
+  it('is not slowed down by a listing with an absurdly long number', () => {
+    const t0 = Date.now();
+    normaliseRaw(listing('x', 1, { description: `stipend ${'1'.repeat(20_000)}a`, location: '1'.repeat(20_000) }), 'x', 'X');
+    parseStipend(`stipend ${'1'.repeat(20_000)}a`);
+    inferDuration(`${'1'.repeat(20_000)}a`);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 
   it('waits for a listing another instance has claimed but not stored yet', async () => {
