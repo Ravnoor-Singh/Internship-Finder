@@ -9,6 +9,7 @@ import { WORK_MODE_LABEL, plural } from '../lib/format';
 import { Button, ChoiceChips, Drawer, EmptyState, ErrorState, Field, Input, LinkButton, PageHeader, Select, Tabs, Toggle } from '../components/ui';
 import { JobCard, JobCardSkeleton } from '../components/JobCard';
 import { useJobActions } from '../hooks/useJobActions';
+import { isFinished, searchPhase, useLiveSearch } from '../hooks/useLiveSearch';
 
 interface Facets {
   countries: { value: string; count: number }[];
@@ -116,6 +117,7 @@ export default function Results() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const listTop = useRef<HTMLDivElement>(null);
   const { save, exclude } = useJobActions();
+  const live = useLiveSearch(params.get('search') ?? undefined).data;
   const get = (k: string, d = '') => params.get(k) ?? d;
   const list = (k: string) => (params.get(k) ? params.get(k)!.split(',').filter(Boolean) : []);
   const setParam = (patch: Record<string, string | string[] | undefined>) => {
@@ -308,6 +310,12 @@ export default function Results() {
             {chips.length > 1 && <button type="button" onClick={clearAll} className="link cursor-pointer text-[13px]">Clear all</button>}
           </div>
 
+          {live && !isFinished(live) && (
+            <p role="status" className="flex items-center gap-2 text-[13px] text-zinc-600">
+              <Loader2 className="size-3.5 animate-spin text-brand-600" aria-hidden />
+              {searchPhase(live)}. New internships join this list by themselves. <Link to={`/search/${live._id}`} className="link">Progress</Link>
+            </p>
+          )}
           {matches.isLoading && Array.from({ length: 4 }, (_, i) => <JobCardSkeleton key={i} />)}
           {matches.isError && <ErrorState title="Could not load internships" error={matches.error} onRetry={() => void matches.refetch()} compact={Boolean(d)} />}
           {d && !matches.isError && !d.items.length && (

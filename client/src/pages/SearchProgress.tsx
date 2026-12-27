@@ -1,13 +1,18 @@
-import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ArrowRight, CheckCircle2, CircleDashed, ExternalLink, KeyRound, Loader2, XCircle, Link2 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { SearchRecord, SourceRun } from '../lib/types';
+import type { Match, SourceRun } from '../lib/types';
+import { isFinished, searchPhase, useLiveSearch } from '../hooks/useLiveSearch';
+import { useJobActions } from '../hooks/useJobActions';
+import { JobCard } from '../components/JobCard';
 import { formatDateTime, plural } from '../lib/format';
 import { Badge, Card, EmptyState, ErrorState, LinkButton, Notice, PageHeader, PageSkeleton, SectionTitle } from '../components/ui';
 import { AxiosError } from 'axios';
+
+/** Best matches shown on this page; the rest are one click away. */
+const PREVIEW = 5;
 
 function StatusIcon({ s }: { s: SourceRun['status'] }) {
   if (s === 'ok') return <CheckCircle2 className="size-4 text-emerald-600" />;
@@ -20,25 +25,15 @@ function StatusIcon({ s }: { s: SourceRun['status'] }) {
 
 export default function SearchProgress() {
   const { id } = useParams();
-  const qc = useQueryClient();
-  const q = useQuery({
-    queryKey: ['search', id],
-    queryFn: async () => (await api.get<{ search: SearchRecord }>(`/searches/${id}`)).data.search,
-    // Stops polling once the search has ended, and while requests are failing (the error state offers a retry).
-    refetchInterval: (query) =>
-      query.state.status === 'error' || (query.state.data && ['completed', 'failed'].includes(query.state.data.status)) ? false : 1500,
-    retry: (count, err) => !(err instanceof AxiosError && err.response?.status === 404) && count < 2,
-  });
+  const q = useLiveSearch(id);
   const s = q.data;
-  useEffect(() => {
-    if (s?.status === 'completed' || s?.status === 'failed') {
-      qc.invalidateQueries({ queryKey: ['matches'] });
-      qc.invalidateQueries({ queryKey: ['dashboard'] });
-      qc.invalidateQueries({ queryKey: ['notifications'] });
-      qc.invalidateQueries({ queryKey: ['searches'] });
-      qc.invalidateQueries({ queryKey: ['me'] }); // onboarding: "Run your first search" is done
-    }
-  }, [s?.status, qc]);
+  const { save, exclude } = useJobActions();
+  const best = useQuery({
+    queryKey: ['matches', { search: id, limit: String(PREVIEW) }],
+    queryFn: async () => (await api.get<{ items: Match[]; total: number }>('/matches', { params: { search: id, limit: PREVIEW } })).data,
+    enabled: Boolean(s?.totals.relevant),
+    placeholderData: keepPreviousData,
+  });
 
   if (q.isLoading) return <PageSkeleton rows={2} />;
   if (q.isError && !(q.error instanceof AxiosError && q.error.response?.status === 404)) {
@@ -60,7 +55,7 @@ export default function SearchProgress() {
   const pct = auto.length ? Math.round((done / auto.length) * 100) : 100;
   // Also live sources that could not run this time but have search links to fall back on.
   const external = s.sources.filter((x) => x.mode === 'external' || (x.status === 'skipped' && x.externalLinks.length > 0));
-  const finished = s.status === 'completed' || s.status === 'failed';
+  const finished = isFinished(s);
   const okCount = auto.filter((x) => x.status === 'ok').length;
   const failedCount = auto.filter((x) => x.status === 'error').length;
   const title = !finished
@@ -79,10 +74,10 @@ export default function SearchProgress() {
         title={title}
         description={`Started ${formatDateTime(s.startedAt ?? s.createdAt)}${s.trigger === 'scheduled' ? ' · scheduled search' : ''}`}
         actions={
-          finished && (
+          (finished || s.totals.relevant > 0) && (
             <>
-              <LinkButton to="/search" variant="secondary">New search</LinkButton>
-              {s.status === 'completed' && (
+              {finished && <LinkButton to="/search" variant="secondary">New search</LinkButton>}
+              {(s.status === 'completed' || s.totals.relevant > 0) && (
                 <LinkButton to={`/results?search=${s._id}${s.totals.relevant ? '' : '&view=all'}`} className="flex-row-reverse" icon={<ArrowRight className="size-4" aria-hidden />}>
                   {s.totals.relevant ? `View ${plural(s.totals.relevant, 'relevant result')}` : `View all ${s.totals.unique} listings`}
                 </LinkButton>
@@ -114,14 +109,30 @@ export default function SearchProgress() {
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg bg-zinc-50 px-3 py-2.5">
               <p className="text-[11px] text-zinc-500">{k}</p>
-              <p className="text-lg font-semibold text-zinc-900 tabular-nums">{finished ? v : '…'}</p>
+              <p className="text-lg font-semibold text-zinc-900 tabular-nums">{v}</p>
             </div>
           ))}
         </div>
+        <p className="mt-4 text-sm text-zinc-600" role="status">{searchPhase(s)}.</p>
         {s.error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{s.error}</p>}
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      {!!best.data?.items.length && (
+        <section className="mb-6" aria-label="Best matches so far">
+          <SectionTitle
+            title={finished ? 'Best matches' : 'Best matches so far'}
+            description={finished ? undefined : 'New internships join this list as sources answer. You can already save or open them.'}
+            right={best.data.total > PREVIEW ? <Link to={`/results?search=${s._id}`} className="link shrink-0 text-[13px]">See all {best.data.total}</Link> : undefined}
+          />
+          <div className="space-y-3">
+            {best.data.items.map((m) => (
+              <JobCard key={m._id} m={m} onSave={(x) => save.mutate(x)} onExclude={(x) => exclude.mutate(x)} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <SectionTitle title="Sources searched" description="Live status of each source." />
           <ul className="divide-y divide-zinc-100">

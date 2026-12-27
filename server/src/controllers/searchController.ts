@@ -10,6 +10,12 @@ import { buildSearchQuery } from '../services/queryBuilder.js';
 import { loadMatchContext } from '../services/userContext.js';
 import { ADAPTERS } from '../integrations/sources/index.js';
 
+/** While a source's last good answer is still cached, searches reuse it. */
+function freshUntil(h: { lastSuccessAt?: Date | null } | undefined, cacheSec?: number) {
+  const until = h?.lastSuccessAt && cacheSec ? h.lastSuccessAt.getTime() + cacheSec * 1000 : 0;
+  return until > Date.now() ? new Date(until) : undefined;
+}
+
 export async function listSources(req: Request, res: Response) {
   const u = currentUser(req);
   const [health, { profile, prefs }] = await Promise.all([JobSource.find().lean(), loadMatchContext(u.oid)]);
@@ -40,6 +46,8 @@ export async function listSources(req: Request, res: Response) {
       lastError: h?.lastError || undefined,
       lastErrorKind: h?.lastErrorKind || undefined,
       lastCount: h?.lastCount ?? 0,
+      lastDurationMs: h?.lastDurationMs ?? undefined,
+      freshUntil: freshUntil(h, adapter.cacheSec),
       lastTrigger: h?.lastTrigger,
       consecutiveFailures: h?.consecutiveFailures ?? 0,
       externalLinks: adapter.externalLinks?.(query) ?? [],

@@ -8,8 +8,12 @@ export const EUROPE = [
 ];
 
 const COUNTRIES: Record<string, string[]> = {
-  India: ['india', 'bangalore', 'bengaluru', 'mumbai', 'delhi', 'new delhi', 'ncr', 'gurgaon', 'gurugram', 'noida', 'hyderabad', 'pune', 'chennai', 'kolkata', 'ahmedabad', 'jaipur', 'chandigarh', 'mohali', 'kochi', 'indore', 'coimbatore', 'lucknow', 'bhubaneswar', 'thiruvananthapuram', 'nagpur', 'surat', 'vadodara', 'visakhapatnam', 'ludhiana', 'amritsar'],
-  'United States': ['united states', 'usa', 'u.s.', 'us only', 'us-only', 'new york', 'san francisco', 'seattle', 'boston', 'austin', 'chicago', 'los angeles', 'atlanta', 'denver', 'miami', 'washington dc', 'silicon valley', 'bay area', 'palo alto', 'mountain view', 'sunnyvale', 'menlo park', 'cambridge, ma'],
+  India: ['india', 'bangalore', 'bengaluru', 'mumbai', 'delhi', 'new delhi', 'ncr', 'gurgaon', 'gurugram', 'noida', 'hyderabad', 'pune', 'chennai', 'kolkata', 'ahmedabad', 'jaipur', 'chandigarh', 'mohali', 'kochi', 'indore', 'coimbatore', 'lucknow', 'bhubaneswar', 'thiruvananthapuram', 'nagpur', 'surat', 'vadodara', 'visakhapatnam', 'ludhiana', 'amritsar',
+    // states
+    'andhra pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat', 'haryana', 'himachal pradesh', 'jharkhand', 'karnataka', 'kerala', 'madhya pradesh', 'maharashtra', 'odisha', 'punjab', 'rajasthan', 'tamil nadu', 'telangana', 'uttar pradesh', 'uttarakhand', 'west bengal'],
+  'United States': ['united states', 'usa', 'u.s.', 'us only', 'us-only', 'new york', 'san francisco', 'seattle', 'boston', 'austin', 'chicago', 'los angeles', 'atlanta', 'denver', 'miami', 'washington dc', 'silicon valley', 'bay area', 'palo alto', 'mountain view', 'sunnyvale', 'menlo park', 'cambridge, ma',
+    // states (not Georgia, which is also a country)
+    'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware', 'florida', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky', 'louisiana', 'maine', 'maryland', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri', 'montana', 'nebraska', 'nevada', 'new hampshire', 'new jersey', 'new mexico', 'north carolina', 'north dakota', 'ohio', 'oklahoma', 'oregon', 'pennsylvania', 'rhode island', 'south carolina', 'south dakota', 'tennessee', 'texas', 'utah', 'vermont', 'virginia', 'washington', 'west virginia', 'wisconsin', 'wyoming'],
   'United Kingdom': ['united kingdom', 'uk', 'england', 'scotland', 'wales', 'london', 'manchester', 'edinburgh', 'bristol', 'birmingham', 'leeds', 'glasgow', 'oxford', 'cambridge, uk'],
   Germany: ['germany', 'deutschland', 'berlin', 'munich', 'münchen', 'hamburg', 'frankfurt', 'cologne', 'köln', 'stuttgart', 'düsseldorf', 'dusseldorf', 'leipzig', 'dresden', 'nuremberg', 'nürnberg', 'karlsruhe', 'heidelberg', 'hannover', 'bonn', 'mannheim'],
   Netherlands: ['netherlands', 'holland', 'amsterdam', 'rotterdam', 'utrecht', 'eindhoven', 'the hague', 'den haag', 'delft', 'groningen'],
@@ -62,6 +66,8 @@ const COUNTRIES: Record<string, string[]> = {
 };
 
 const US_STATES = new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' '));
+/** Abbreviations that stand alone as a whole location ("SF; NYC"). */
+const US_CITY_CODES = /(?:^|[;,/|]\s*)(?:SF|NYC|LA|DC)\s*(?=$|[;,/|])/;
 const CA_PROVINCES = new Set('ON BC QC AB MB SK NS NB NL PE'.split(' '));
 
 const COMPILED = Object.entries(COUNTRIES).map(([country, aliases]) => ({
@@ -88,7 +94,8 @@ export function parseLocation(text: string | undefined | null): GeoInfo {
     if (US_STATES.has(m[1])) countries.add('United States');
     else if (CA_PROVINCES.has(m[1])) countries.add('Canada');
   }
-  if (/\bUS\b|\bU\.S\.A?\b/.test(t)) countries.add('United States');
+  if (/\bUS\b|\bU\.S\.A?\b/.test(t) || US_CITY_CODES.test(t)) countries.add('United States');
+  if (/\bnew mexico\b/i.test(t) && !/\bmexico\b/i.test(t.replace(/new mexico/gi, ''))) countries.delete('Mexico');
 
   const lower = t.toLowerCase();
   if (/\b(europe|european|eu only|\beu\b|eea)\b/.test(lower)) regions.add('Europe');

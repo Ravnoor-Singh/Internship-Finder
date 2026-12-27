@@ -23,7 +23,7 @@ import { LinkButton } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
 
 /** Platforms the app searches directly or prepares search links for (see the Job sources page). */
-const SOURCES = ['Company career boards', 'Himalayas', 'Remotive', 'Remote OK', 'We Work Remotely', 'Simplify', 'Wellfound', 'Y Combinator', 'Welcome to the Jungle', 'Internshala', 'LinkedIn', 'Indeed'];
+const SOURCES = ['Company career boards', 'Himalayas', 'Remotive', 'Remote OK', 'We Work Remotely', 'Simplify', 'Hasjob', 'Python.org', 'Wellfound', 'Y Combinator', 'Welcome to the Jungle', 'Internshala', 'LinkedIn', 'Indeed'];
 
 const STEPS = [
   { icon: FileText, title: 'Upload your CV', text: 'PDF, DOC or DOCX. Skills, education, projects and experience are extracted, and you can correct anything.' },

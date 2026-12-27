@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, ExternalLink, KeyRound, Play, Radar, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Play, Radar, SlidersHorizontal } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import type { Preferences, Resume, SearchRecord, SourceInfo } from '../lib/types';
 import { WORK_MODE_LABEL } from '../lib/format';
@@ -56,8 +56,8 @@ export default function SearchStart() {
   const catalog = sources.data;
   const running = history.data?.items.find((h) => h.status === 'running');
   const groups: { title: string; desc: string; mode: SourceInfo['mode'][] }[] = [
-    { title: 'Searched directly', desc: 'Official APIs and public feeds, including company career boards. Results appear in your dashboard.', mode: ['api', 'feed'] },
-    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself. Internshala, LinkedIn, Indeed and Glassdoor listings also appear in your results through Google Jobs once its key is set.', mode: ['external'] },
+    { title: 'Searched directly', desc: 'Official APIs, public feeds, company career boards and job boards that permit reading. Results appear as each one answers.', mode: ['api', 'feed', 'scrape'] },
+    { title: 'External search', desc: 'These sites do not allow automated access. We prepare targeted search links you open yourself.', mode: ['external'] },
   ];
 
   return (
@@ -133,7 +133,6 @@ export default function SearchStart() {
                           <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-zinc-800">
                             {s.name}
                             <SourceStatusBadge status={s.status} />
-                            {s.status === 'needs_key' && <Badge tone="amber" icon={<KeyRound className="size-3" />}>{s.missingCredentials.join(' + ')}</Badge>}
                             {s.internshipFocused && <Badge tone="brand">Internships</Badge>}
                           </span>
                           <span className="mt-0.5 block text-xs text-zinc-500">{s.description}</span>
@@ -164,7 +163,7 @@ export default function SearchStart() {
             </Button>
             {!selected.length && <p className="mt-2 text-center text-xs text-amber-700">Select at least one source.</p>}
             {!roles.length && !resume.data?.resume && <p className="mt-2 text-center text-xs text-amber-700">Add a role or upload your CV first.</p>}
-            <p className="mt-3 text-center text-xs text-zinc-500">Usually takes under a minute. You can leave the page; you will get a notification.</p>
+            <p className="mt-3 text-center text-xs text-zinc-500">First results appear within seconds. You can leave the page; you will get a notification.</p>
             <Link to="/preferences" className="mt-3 flex items-center justify-center gap-1.5 text-[13px] font-medium text-zinc-600 hover:text-zinc-900">
               <SlidersHorizontal className="size-3.5" /> Change preferences
             </Link>

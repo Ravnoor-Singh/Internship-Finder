@@ -7,7 +7,7 @@
  * Pure (no React), so it can be tested on its own.
  */
 export interface SourceCheckFields {
-  mode: 'api' | 'feed' | 'external';
+  mode: 'api' | 'feed' | 'scrape' | 'external';
   lastRunAt?: string;
   lastSuccessAt?: string;
   lastResultsAt?: string;

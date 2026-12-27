@@ -122,7 +122,7 @@ export interface SearchRecord {
   roles: string[];
   queries: string[];
   sources: SourceRun[];
-  totals: { fetched: number; unique: number; relevant: number; newMatches: number };
+  totals: { fetched: number; cached?: number; unique: number; relevant: number; newMatches: number };
   error?: string;
   startedAt?: string;
   finishedAt?: string;
@@ -133,7 +133,7 @@ export interface SourceInfo {
   key: string;
   name: string;
   homepage: string;
-  mode: 'api' | 'feed' | 'external';
+  mode: 'api' | 'feed' | 'scrape' | 'external';
   description: string;
   accessNotes: string;
   regions: string[];
@@ -156,10 +156,12 @@ export interface SourceInfo {
   lastError?: string;
   lastErrorKind?: string;
   lastCount: number;
+  lastDurationMs?: number;
+  /** Until then searches reuse the last answer instead of asking the source again. */
+  freshUntil?: string;
   lastTrigger?: 'search' | 'test';
   consecutiveFailures: number;
   externalLinks: { label: string; url: string }[];
-  /** External platforms: aggregator sources whose results include this platform's listings. */
 }
 
 /** What a source searched in one search run ("role · country"), left out for its budget, or could not serve. */
@@ -171,7 +173,7 @@ export interface SearchCoverage {
   failed?: { query: string; reason: string }[];
 }
 
-export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';
+export type SourceStatus = 'searchable' | 'no_results' | 'needs_key' | 'external' | 'login_required' | 'not_permitted' | 'structure_changed' | 'rate_limited' | 'unavailable' | 'error' | 'not_tested';
 
 export interface SourceTestResult {
   key: string;

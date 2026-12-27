@@ -65,6 +65,14 @@ describe('location parsing', () => {
     expect(parseLocation('Europe, EMEA, Germany').regions).toEqual(expect.arrayContaining(['Europe', 'EMEA']));
     expect(parseLocation('Worldwide').worldwide).toBe(true);
   });
+  it('places states and common abbreviations, without confusing look-alikes', () => {
+    for (const t of ['SF', 'SF; NYC', 'LA', 'Florida', 'Maryland', 'Albuquerque, New Mexico', 'Washington']) expect(parseLocation(t).countries, t).toEqual(['United States']);
+    for (const t of ['Madhya Pradesh, India', 'Zirakpur, Punjab', 'Karnataka']) expect(parseLocation(t).countries, t).toEqual(['India']);
+    expect(parseLocation('Mexico City').countries).toEqual(['Mexico']);
+    expect(parseLocation('La Paz').countries).toEqual([]);
+    expect(parseLocation('Tbilisi, Georgia').countries).toEqual([]);
+  });
+
   it('decides remote eligibility', () => {
     expect(acceptsCountry('India', { countries: [], remoteRegions: [], remoteScope: 'worldwide' })).toBe(true);
     expect(acceptsCountry('India', { countries: ['United States'], remoteRegions: [], remoteScope: 'restricted' })).toBe(false);

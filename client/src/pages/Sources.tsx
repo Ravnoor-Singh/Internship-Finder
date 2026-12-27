@@ -28,13 +28,14 @@ function CheckTimes({ s }: { s: SourceInfo }) {
     <>
       {timeAgo(c.lastCheckedAt)}
       {!c.lastAttemptFailedAt && <span className="text-xs text-zinc-400">{via}</span>}
+      {s.freshUntil && <p className="text-xs text-zinc-400">answer reused until {new Date(s.freshUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
       <p className="text-xs text-zinc-400">{c.lastResultsAt ? `listings found ${timeAgo(c.lastResultsAt)}` : 'no listings found yet'}</p>
       {c.lastAttemptFailedAt && <p className="text-xs text-red-600">last attempt failed {timeAgo(c.lastAttemptFailedAt)}</p>}
     </>
   );
 }
 
-const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'error', 'unavailable', 'needs_key', 'external', 'login_required'];
+const ORDER: SourceStatus[] = ['searchable', 'no_results', 'not_tested', 'rate_limited', 'structure_changed', 'error', 'unavailable', 'needs_key', 'not_permitted', 'external', 'login_required'];
 
 export default function Sources() {
   const qc = useQueryClient();
@@ -71,7 +72,6 @@ export default function Sources() {
   });
 
   const counts = Object.fromEntries(ORDER.map((s) => [s, q.data?.filter((x) => x.status === s).length ?? 0])) as Record<SourceStatus, number>;
-  // "Needs API key" only appears when some source actually needs a key.
   // Only statuses that some source has right now (and always "Searchable").
   const shown = ORDER.filter((s) => s === 'searchable' || counts[s] > 0);
   const cols = ['', 'lg:grid-cols-1', 'lg:grid-cols-2', 'lg:grid-cols-3', 'lg:grid-cols-4', 'lg:grid-cols-5', 'lg:grid-cols-6'][Math.min(shown.length, 6)];
@@ -81,7 +81,7 @@ export default function Sources() {
     <div>
       <PageHeader
         title="Job sources"
-        description="Which websites return real listings right now. Listings come from free official APIs and public feeds. Sites that need a login, or allow none of these, get search links you open yourself; their listings are not imported. We never bypass logins or anti-bot protection."
+        description="Which websites return real listings right now. Listings come from free official APIs, public feeds and job boards that permit automated reading. Sites that need a login, or allow none of these, get search links you open yourself; their listings are not imported. We never bypass logins or anti-bot protection."
         actions={
           <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} onClick={() => testAll.mutate()}>
             {testAll.isPending ? 'Testing sources…' : 'Refresh sources'}
@@ -132,7 +132,7 @@ export default function Sources() {
                         <SourceStatusBadge status={s.status} />
                         <p className={`mt-1 max-w-xs text-xs ${s.status === 'error' || s.status === 'unavailable' ? 'text-red-600' : s.status === 'needs_key' ? 'text-amber-700' : 'text-zinc-500'}`}>
                           {s.status === 'needs_key' ? (
-                            <span className="inline-flex items-start gap-1"><KeyRound className="mt-0.5 size-3 shrink-0" /> Needs {s.missingCredentials.join(' and ')} in server/.env</span>
+                            <span className="inline-flex items-start gap-1"><KeyRound className="mt-0.5 size-3 shrink-0" /> {s.statusNote}</span>
                           ) : (
                             s.statusNote
                           )}
@@ -142,7 +142,7 @@ export default function Sources() {
                         <CheckTimes s={s} />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
-                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
+                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? <>{s.lastCount}{s.lastDurationMs !== undefined && <span className="text-xs text-zinc-400"> in {(s.lastDurationMs / 1000).toFixed(1)}s</span>}</> : <span className="text-zinc-400">—</span>}
                         {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
                         {r?.linkCheck ? (
                           <p className={`text-xs ${r.linkCheck.valid === r.linkCheck.total && r.linkCheck.total > 0 ? 'text-zinc-500' : 'text-red-600'}`}>

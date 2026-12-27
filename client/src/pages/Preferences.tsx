@@ -268,9 +268,9 @@ export default function Preferences() {
                         </span>
                         <span className="mt-0.5 block text-xs text-zinc-500">{s.regions.join(', ')} · {s.method}</span>
                         {s.status === 'needs_key' && s.externalLinks.length > 0 ? (
-                          <span className="mt-1 block text-xs text-amber-800">Adds search links. Listings arrive once {s.missingCredentials.join(' or ')} is configured.</span>
+                          <span className="mt-1 block text-xs text-amber-800">Adds search links. Its listings are not available on this server yet.</span>
                         ) : s.status === 'needs_key' ? (
-                          <span className="mt-1 block text-xs text-amber-800">Not available: needs {s.missingCredentials.join(' and ')} on the server.</span>
+                          <span className="mt-1 block text-xs text-amber-800">Not available on this server yet.</span>
                         ) : s.status === 'external' ? (
                           <span className="mt-1 block text-xs text-zinc-500">Adds search links after each search. Listings are not imported.</span>
                         ) : s.status === 'error' || s.status === 'unavailable' ? (
