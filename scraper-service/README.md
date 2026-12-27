@@ -36,6 +36,16 @@ It accepts no URLs and no search terms, so it cannot be pointed at another site 
 
 ## Deploy
 
+### Render
+
+`render.yaml` in the repository root describes the service (free plan, Singapore).
+
+1. Open <https://dashboard.render.com/blueprint/new?repo=https://github.com/Ravnoor-Singh/Internship-Finder>, sign in and press **Apply**. Render builds the image and generates the token.
+2. When the service is live, copy its address (`https://….onrender.com`), and the value of `SCRAPLING_SERVICE_TOKEN` from its **Environment** page.
+3. Continue with step 5 below.
+
+### Any other host
+
 Any host that runs a container works (Render, Railway, Fly.io, Google Cloud Run...).
 
 1. Create a web service from this repository with **root directory `scraper-service`** and the **Dockerfile** runtime. 512 MB of memory is enough.

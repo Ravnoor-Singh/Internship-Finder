@@ -1,0 +1,13 @@
+# Render Blueprint for the Python scraping service only; the web app runs on Vercel.
+# Steps: scraper-service/README.md
+services:
+  - type: web
+    name: internship-finder-scraper
+    runtime: docker
+    plan: free
+    region: singapore # closest to the app's server in Mumbai
+    rootDir: scraper-service
+    healthCheckPath: /health
+    envVars:
+      - key: SCRAPLING_SERVICE_TOKEN
+        generateValue: true
