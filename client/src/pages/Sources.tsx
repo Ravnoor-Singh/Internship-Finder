@@ -117,8 +117,8 @@ export default function Sources() {
               <tbody className="divide-y divide-zinc-100">
                 {sorted.map((s) => {
                   const r = results[s.key];
-                  // Link-only sources are "tested" by checking the search links they generate (no request is made).
-                  const canTest = s.status !== 'needs_key' || s.mode === 'external';
+                  // Link-only sources have nothing to test: their row shows the search links themselves.
+                  const canTest = s.mode !== 'external' && s.status !== 'needs_key';
                   return (
                     <tr key={s.key} className="align-top">
                       <td className="px-4 py-3">
@@ -142,13 +142,16 @@ export default function Sources() {
                         <CheckTimes s={s} />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
-                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? <>{s.lastCount}{s.lastDurationMs !== undefined && <span className="block whitespace-nowrap text-xs text-zinc-400">in {(s.lastDurationMs / 1000).toFixed(1)}s</span>}</> : <span className="text-zinc-400">—</span>}
+                        {s.mode === 'external' ? (
+                          <ul className="max-w-[240px] space-y-1 text-xs">
+                            {s.externalLinks.slice(0, 3).map((l) => (
+                              <li key={l.url}>
+                                <a href={l.url} target="_blank" rel="noopener noreferrer" className="link">{l.label}</a>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : s.lastRunAt && s.lastStatus === 'ok' ? <>{s.lastCount}{s.lastDurationMs !== undefined && <span className="block whitespace-nowrap text-xs text-zinc-400">in {(s.lastDurationMs / 1000).toFixed(1)}s</span>}</> : <span className="text-zinc-400">—</span>}
                         {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
-                        {r?.linkCheck ? (
-                          <p className={`text-xs ${r.linkCheck.valid === r.linkCheck.total && r.linkCheck.total > 0 ? 'text-zinc-500' : 'text-red-600'}`}>
-                            {r.linkCheck.valid} of {r.linkCheck.total} search links valid
-                          </p>
-                        ) : null}
                         {r?.samples.length ? (
                           <ul className="mt-1 max-w-[220px] space-y-0.5 text-xs text-zinc-500">
                             {r.samples.map((x) => (
@@ -169,7 +172,7 @@ export default function Sources() {
                             disabled={testAll.isPending || (testing !== null && testing !== s.key)}
                             onClick={() => testOne.mutate(s.key)}
                           >
-                            {s.mode === 'external' ? 'Check links' : 'Test connection'}
+                            Test connection
                           </Button>
                         )}
                         {/* Opens the source's own search for the user's roles (its first prepared search link). */}
@@ -192,7 +195,7 @@ export default function Sources() {
       )}
       <p className="mt-4 text-xs text-zinc-500">
         "Test connection" sends one real request with a broad internship query ("Software Engineer Intern") and records the result. A source is only marked Searchable after it has
-        returned real listings. "Check links" verifies the search links a link-only source generates, without contacting the site. Provider responses are cached for 1–6 hours to
+        returned real listings. Sites that don't allow automated reading show search links instead: open one, then paste a listing you like into Import job. Provider responses are cached for 1–6 hours to
         respect rate limits.
       </p>
     </div>
