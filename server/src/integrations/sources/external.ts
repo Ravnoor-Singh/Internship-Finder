@@ -11,6 +11,9 @@ import type { AccessPolicy, ExternalLink, SearchQuery, SourceAdapter } from './t
  * decision, with its date, is in docs/source-compliance-matrix.md.
  */
 
+/** The day all policies below were last read. */
+const CHECKED_ON = '2026-12-28';
+
 const enc = encodeURIComponent;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -19,10 +22,10 @@ function topQueries(q: SearchQuery, n = 2): string[] {
 }
 
 function make(
-  def: Omit<SourceAdapter, 'mode' | 'isConfigured' | 'externalLinks' | 'policy'> & { policy: AccessPolicy; links: (q: SearchQuery) => ExternalLink[] },
+  def: Omit<SourceAdapter, 'mode' | 'isConfigured' | 'externalLinks' | 'policy'> & { policy: Omit<AccessPolicy, 'checkedOn'>; links: (q: SearchQuery) => ExternalLink[] },
 ): SourceAdapter {
-  const { links, ...rest } = def;
-  return { ...rest, mode: 'external', isConfigured: () => true, externalLinks: links };
+  const { links, policy, ...rest } = def;
+  return { ...rest, policy: { ...policy, checkedOn: CHECKED_ON }, mode: 'external', isConfigured: () => true, externalLinks: links };
 }
 
 const google = (site: string, q: string) => `https://www.google.com/search?q=${enc(`site:${site} ${q}`)}`;
@@ -93,8 +96,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'Glassdoor',
     homepage: 'https://www.glassdoor.com/',
     description: 'Jobs with company reviews.',
-    accessNotes: 'The site refused our request to read its terms, so permission could not be confirmed.',
-    policy: { decision: 'needs_authorization', url: 'https://www.glassdoor.com/about/terms/' },
+    accessNotes: 'Its terms forbid automated agents and scraping without express written permission.',
+    policy: { decision: 'terms_restricted', url: 'https://www.glassdoor.com/about/terms' },
     regions: ['Worldwide'],
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Glassdoor: "${t}"`, url: `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${enc(t)}` })),
   }),
@@ -125,8 +128,8 @@ export const externalSources: SourceAdapter[] = [
     name: 'HiringCafe',
     homepage: 'https://hiringcafe.com/',
     description: 'Job search engine that indexes company career pages.',
-    accessNotes: 'The site refused our request to read its terms, so permission could not be confirmed.',
-    policy: { decision: 'needs_authorization', url: 'https://hiring.cafe/terms-and-conditions' },
+    accessNotes: 'Its terms allow personal use only and forbid copying or redistributing its material.',
+    policy: { decision: 'terms_restricted', url: 'https://hiringcafe.com/terms-and-conditions' },
     regions: ['Worldwide'],
     links: (q) =>
       linkRoles(q).map((t) => ({

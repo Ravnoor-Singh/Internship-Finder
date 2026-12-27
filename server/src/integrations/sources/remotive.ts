@@ -2,6 +2,7 @@ import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferEmploymentType, inferExperienceLevel, looksLikeInternship, parseDate, parseStipend } from '../../utils/jobParse.js';
 import { allPhrases, searchPhrases } from './searchPlan.js';
+import { expectList } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface RemotiveJob {
@@ -39,7 +40,7 @@ export const remotive: SourceAdapter = {
         `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(term)}&limit=100`,
         { cacheTtlSec: 6 * 3600 },
       );
-      for (const j of data.jobs ?? []) {
+      for (const j of expectList(data.jobs, 'remotive.com')) {
         if (seen.has(j.id)) continue;
         seen.add(j.id);
         if (!isRelevant(q, j.title, j.tags, j.category)) continue;

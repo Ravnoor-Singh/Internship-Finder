@@ -14,7 +14,7 @@ import { loadMatchContext } from './userContext.js';
 import { loadRates } from './fxService.js';
 import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
-import { UNAVAILABLE_AFTER, missingCredentials, recordFailure, recordSuccess, sourceStatus, sourceTimeoutMs, withTimeout } from './sourceHealth.js';
+import { UNAVAILABLE_AFTER, missingCredentials, observeAnswer, openListings, rateLimitPause, recordFailure, recordSuccess, sourceStatus, sourceTimeoutMs, withTimeout } from './sourceHealth.js';
 
 const running = new Set<string>(); // userIds with a search in progress in this instance
 
@@ -225,13 +225,19 @@ async function runSearch(
       return;
     }
     const h = health.get(adapter.key);
+    const paused = rateLimitPause(h);
+    if (paused) {
+      await setSource(adapter.key, { status: 'skipped', error: paused });
+      return;
+    }
     if (h && (h.consecutiveFailures ?? 0) >= UNAVAILABLE_AFTER && h.lastRunAt && started - h.lastRunAt.getTime() < CIRCUIT_PAUSE_MS) {
       await setSource(adapter.key, { status: 'skipped', error: `Paused for a few minutes after ${h.consecutiveFailures} failed attempts in a row (${h.lastError ?? 'unknown error'}).` });
       return;
     }
     await setSource(adapter.key, { status: 'running' });
+    const answer = observeAnswer(ctx);
     try {
-      const results = await withTimeout(adapter.search!(query, ctx), Math.min(sourceTimeoutMs(adapter), remaining), `${adapter.name} timed out`);
+      const results = openListings(adapter, await withTimeout(adapter.search!(query, answer.ctx), Math.min(sourceTimeoutMs(adapter), remaining), `${adapter.name} timed out`));
       const answeredMs = Date.now() - started;
       fetched += results.length;
       // Internships first, newest first, so the first chunk holds the most useful listings.
@@ -243,7 +249,7 @@ async function runSearch(
         if (results.length) timings.firstFreshMs ??= elapsed();
         await setSource(adapter.key, { found: stored, ...(last ? { status: 'ok', durationMs: answeredMs } : {}) });
       }
-      await recordSuccess(adapter, results.length, answeredMs, 'search');
+      await recordSuccess(adapter, results.length, answeredMs, 'search', { ...answer.info(), internships: results.filter((j) => j.isInternship).length });
     } catch (err) {
       // One failed source never stops the whole search.
       const { message } = await recordFailure(adapter, err, Date.now() - started, 'search');
@@ -350,8 +356,8 @@ export async function rescoreAllForUser(userId: Types.ObjectId) {
 const METHOD: Record<SourceAdapter['mode'], string> = {
   api: 'Official API',
   feed: 'Public feed',
-  scrape: 'Permitted scraping',
-  external: 'External search links',
+  scrape: 'Scrapling',
+  external: 'External search / manual import',
 };
 
 export function sourceCatalog() {

@@ -3,6 +3,7 @@ import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferExperienceLevel, looksLikeInternship, parseDate, type Period } from '../../utils/jobParse.js';
 import { allPhrases, searchPhrases } from './searchPlan.js';
+import { expectList } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface HimalayasJob {
@@ -42,20 +43,22 @@ export const himalayas: SourceAdapter = {
   regions: ['Remote'],
   cacheSec: CACHE_SEC,
   isConfigured: () => true,
-  async search(q, { http }) {
+  async search(q, { http, report }) {
     const get = (params: Record<string, string>) =>
       http.getJson<{ jobs?: HimalayasJob[]; totalCount?: number }>(`https://himalayas.app/jobs/api/search?${new URLSearchParams(params)}`, { cacheTtlSec: CACHE_SEC });
     const limit = pLimit(3);
-    const searches = allPhrases(searchPhrases(q)).slice(0, 3).map((phrase) => limit(async () => (await get({ q: phrase })).jobs ?? []));
+    const searches = allPhrases(searchPhrases(q)).slice(0, 3).map((phrase) => limit(async () => expectList((await get({ q: phrase })).jobs, 'himalayas.app')));
     if (q.internshipFocus) {
       // The API's own internship filter, for people in the user's countries (it includes worldwide roles).
       for (const country of q.countries.length ? q.countries.slice(0, 2) : [undefined]) {
         const intern = { employment_type: 'Intern', ...(country ? { country } : {}) };
         searches.push(
           limit(() => get(intern)).then(async (first) => {
-            const pages = Math.min(Math.ceil((first.totalCount ?? 0) / PAGE_SIZE), MAX_INTERN_PAGES);
+            const allPages = Math.ceil((first.totalCount ?? 0) / PAGE_SIZE);
+            const pages = Math.min(allPages, MAX_INTERN_PAGES);
+            if (pages < allPages) report?.({ partial: true });
             const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => limit(() => get({ ...intern, page: String(i + 2) }))));
-            return [first, ...rest].flatMap((d) => d.jobs ?? []);
+            return [first, ...rest].flatMap((d) => expectList(d.jobs, 'himalayas.app'));
           }),
         );
       }

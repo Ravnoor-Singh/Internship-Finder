@@ -16,6 +16,7 @@ import * as jobs from '../controllers/jobsController.js';
 import * as tracking from '../controllers/trackingController.js';
 import * as reports from '../controllers/reportController.js';
 import * as s from '../validators/schemas.js';
+import { getAdapter } from '../integrations/sources/index.js';
 import { fxInfo } from '../services/fxService.js';
 import { aiEnabled } from '../services/aiResumeService.js';
 import { mailConfigured } from '../services/mailer.js';
@@ -82,7 +83,8 @@ api.put('/preferences', validate(s.preferencesSchema), prefs.savePreferences);
 
 api.get('/sources', search.listSources);
 api.post('/sources/test', searchLimiter, search.testAllSources);
-api.post('/sources/:key/test', searchLimiter, validate(s.sourceKeyParam, 'params'), search.testSourceConnection);
+// A link-only site's policy check sends no request, so it does not use up the hourly searches.
+api.post('/sources/:key/test', validate(s.sourceKeyParam, 'params'), (req, res, next) => (getAdapter(String(req.params.key))?.mode === 'external' ? next() : searchLimiter(req, res, next)), search.testSourceConnection);
 api.post('/searches', searchLimiter, validate(s.startSearchSchema), search.createSearch);
 api.get('/searches', search.listSearches);
 api.get('/searches/:id', validate(s.idParam, 'params'), search.getSearch);

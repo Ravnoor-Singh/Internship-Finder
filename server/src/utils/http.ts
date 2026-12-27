@@ -22,6 +22,8 @@ export interface RequestOpts {
   cacheTtlSec?: number;
   /** Extra attempts after a network error, 429 or 5xx. Default: 1 for GET, 0 for POST. */
   retries?: number;
+  /** Told once per answer whether it was reused from a cache (true) or fetched now (false). */
+  onAnswer?: (cached: boolean) => void;
 }
 
 const cache = new Map<string, { at: number; ttl: number; body: string }>();
@@ -49,17 +51,27 @@ export function clearHttpCache() {
 /** `check` rejects a wrong answer before it is cached (e.g. an HTML maintenance page instead of JSON). */
 async function request(url: string, init: RequestInit, opts: RequestOpts = {}, check?: (body: string) => void): Promise<string> {
   const ttl = opts.cacheTtlSec;
-  if (!ttl) return fetchText(url, init, opts);
+  if (!ttl) {
+    const text = await fetchText(url, init, opts);
+    opts.onAnswer?.(false);
+    return text;
+  }
   const cacheKey = `${init.method ?? 'GET'} ${url} ${init.body ?? ''}`;
   const hit = cacheGet(cacheKey);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    opts.onAnswer?.(true);
+    return hit;
+  }
   // Imported on use: the cache needs this module's error type.
   const { sharedCache } = await import('../services/sharedCache.js');
+  let fetched = false;
   const body = await sharedCache.get(cacheKey, new URL(url).hostname, ttl, async () => {
+    fetched = true;
     const text = await fetchText(url, init, opts);
     check?.(text);
     return text;
   });
+  opts.onAnswer?.(!fetched);
   cacheSet(cacheKey, body, ttl);
   return body;
 }
@@ -117,6 +129,12 @@ export class UpstreamError extends AppError {
     if (status >= 500) return 'server';
     return 'http';
   }
+}
+
+/** The list a provider should have sent. A missing one is a changed format, never an empty answer. */
+export function expectList<T>(value: T[] | undefined | null, host: string): T[] {
+  if (!Array.isArray(value)) throw new UpstreamError(`${host} answered without its list of jobs`, 'structure_changed');
+  return value;
 }
 
 const notJson = (url: string) => new UpstreamError(`Unexpected (non-JSON) response from ${new URL(url).hostname}`, 'malformed');

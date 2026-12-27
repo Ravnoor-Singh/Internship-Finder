@@ -261,7 +261,7 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.remoteok.lastError).toMatch(/503/);
     for (const removed of ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble']) expect(byKey[removed]).toBeUndefined();
     expect(byKey.linkedin).toMatchObject({ status: 'terms_restricted', mode: 'external', runnable: false, missingCredentials: [], policyUrl: 'https://www.linkedin.com/legal/user-agreement' });
-    expect(byKey.handshake).toMatchObject({ status: 'login_required', runnable: false, method: 'External search links' });
+    expect(byKey.handshake).toMatchObject({ status: 'login_required', runnable: false, method: 'External search / manual import' });
     // The startup boards keep their search links.
     expect(byKey.wellfound).toMatchObject({ status: 'terms_restricted', mode: 'external', runnable: false });
     expect((byKey.wellfound.externalLinks as unknown[]).length).toBeGreaterThan(0);
@@ -285,9 +285,9 @@ describe('discovery, matching, dashboard and tracking', () => {
   });
 
   it('tests a single source connection and refuses external-only or unknown sources', async () => {
-    // A link-only source is not called: its generated search links are checked instead.
+    // A link-only source is not called: its recorded policy is returned and its links are checked offline.
     const links = await agent.post('/api/sources/handshake/test').expect(200);
-    expect(links.body.result).toMatchObject({ status: 'login_required', count: 0, linkCheck: { valid: 1, total: 1, invalid: [] } });
+    expect(links.body.result).toMatchObject({ status: 'login_required', count: 0, policyCheck: { decision: 'login_required', url: 'https://joinhandshake.com/legal/tos/' }, linkCheck: { valid: 2, total: 2, invalid: [] } });
     await agent.post('/api/sources/not-a-source/test').expect(404);
     await agent.post('/api/sources/jobicy/test').expect(404); // removed source
     await agent.post('/api/sources/googlejobs/test').expect(404); // removed source
@@ -302,6 +302,12 @@ describe('discovery, matching, dashboard and tracking', () => {
     const bad = await testSource(remotive, { http: fakeHttp({ 'remotive.com': new UpstreamError('HTTP 429 from remotive.com', 'rate_limit', 429) }) });
     expect(bad.status).toBe('rate_limited');
     expect(bad.error).toMatch(/Rate limit reached/);
+    // Clicking again does not contact a provider that just asked for fewer requests.
+    const again = fakeHttp({ 'remotive.com': fx.remotiveFixture });
+    expect(await testSource(remotive, { http: again })).toMatchObject({ status: 'rate_limited', errorCode: 'rate_limit', count: 0 });
+    expect(again.calls).toEqual([]);
+    const { JobSource } = await import('../src/models/index.js');
+    await JobSource.updateOne({ key: 'remotive' }, { lastRunAt: new Date(Date.now() - 6 * 60_000) });
     // A request that works but finds nothing is "No results", not "Searchable".
     const empty = await testSource(remotive, { http: fakeHttp({ 'remotive.com': { jobs: [] } }) });
     expect(empty).toMatchObject({ status: 'no_results', count: 0 });

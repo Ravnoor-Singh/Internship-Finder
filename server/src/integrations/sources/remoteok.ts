@@ -1,6 +1,7 @@
 import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferEmploymentType, inferExperienceLevel, looksLikeInternship, parseDate } from '../../utils/jobParse.js';
+import { expectList } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface RemoteOkJob {
@@ -35,7 +36,7 @@ export const remoteok: SourceAdapter = {
   async search(q, { http }) {
     const data = await http.getJson<RemoteOkJob[]>('https://remoteok.com/api', { cacheTtlSec: 2 * 3600 });
     const out: RawJob[] = [];
-    for (const j of data) {
+    for (const j of expectList(data, 'remoteok.com')) {
       if (!j.id || !j.position || !j.url) continue; // first element is the legal notice
       const title = decodeEntities(j.position);
       if (!isRelevant(q, title, j.tags)) continue;

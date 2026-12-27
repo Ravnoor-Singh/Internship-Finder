@@ -1,7 +1,8 @@
 import { env } from '../config/env.js';
 import { JobSource } from '../models/index.js';
-import type { AccessPolicy, SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
-import { UpstreamError } from '../utils/http.js';
+import type { AccessPolicy, AnswerReport, RawJob, SearchQuery, SourceAdapter, SourceContext } from '../integrations/sources/types.js';
+import { UpstreamError, type RequestOpts } from '../utils/http.js';
+import { listingUrlProblem } from '../utils/listingUrl.js';
 import { logger } from '../utils/logger.js';
 import { buildSearchQuery } from './queryBuilder.js';
 
@@ -51,6 +52,14 @@ const NOT_IMPORTED: Record<AccessPolicy['decision'], string> = {
   robots_disallowed: 'The site’s robots.txt does not allow reading its listings.',
   login_required: 'The site needs a login, so we never search it automatically.',
   needs_authorization: 'We could not confirm that automated reading is allowed, so we do not do it.',
+};
+
+/** What would have to change before a link-only site can be read automatically. */
+const NEEDED: Record<AccessPolicy['decision'], string> = {
+  terms_restricted: 'Written permission from the site, or an official API or feed whose terms allow this use.',
+  robots_disallowed: 'An official API or feed, or written permission to read the listing address that robots.txt blocks.',
+  login_required: 'Partner API access agreed with the site. The app never signs in for you.',
+  needs_authorization: 'A clear statement in the site’s terms, written permission, or an official API or feed.',
 };
 
 export function sourceStatus(a: SourceAdapter, h?: SourceHealth | null): { status: SourceStatus; note: string } {
@@ -115,8 +124,39 @@ export function describeSourceError(a: SourceAdapter, err: unknown): { kind: str
   return { kind: 'unknown', message };
 }
 
-export async function recordSuccess(a: SourceAdapter, count: number, durationMs: number, trigger: 'search' | 'test') {
+/** A provider that answered HTTP 429 is left alone this long, by searches and by repeated test clicks. */
+const RATE_LIMIT_PAUSE_MS = 5 * 60_000;
+
+/** The message to show while a rate-limited source is paused, or undefined when it may be asked. */
+export function rateLimitPause(h?: SourceHealth | null): string | undefined {
+  if (h?.lastErrorKind !== 'rate_limit' || !h.lastRunAt) return undefined;
+  const minutes = Math.ceil((h.lastRunAt.getTime() + RATE_LIMIT_PAUSE_MS - Date.now()) / 60_000);
+  return minutes > 0 ? `The provider asked for fewer requests. It is not contacted again for ${minutes} more minute${minutes === 1 ? '' : 's'}.` : undefined;
+}
+
+/** A context that notes how the source's answer came about: from a cache, incomplete, read when. */
+export function observeAnswer({ http }: SourceContext): { ctx: SourceContext; info: () => AnswerReport } {
+  let reused = false;
+  let fetched = false;
+  let said: AnswerReport = {};
+  const watch = (o?: RequestOpts): RequestOpts => ({ ...o, onAnswer: (cached) => (cached ? (reused = true) : (fetched = true)) });
+  return {
+    ctx: {
+      http: {
+        getJson: (url, o) => http.getJson(url, watch(o)),
+        getText: (url, o) => http.getText(url, watch(o)),
+        postJson: (url, body, o) => http.postJson(url, body, watch(o)),
+      },
+      report: (r) => (said = { ...said, ...r }),
+    },
+    info: () => ({ cached: reused && !fetched, partial: false, ...said }),
+  };
+}
+
+export async function recordSuccess(a: SourceAdapter, count: number, durationMs: number, trigger: 'search' | 'test', answer: AnswerReport & { internships?: number } = {}) {
   const now = new Date();
+  // A reused answer does not make the source's data newer.
+  const fetchedAt = answer.readAt ?? (answer.cached ? undefined : now);
   await JobSource.updateOne(
     { key: a.key },
     {
@@ -127,6 +167,10 @@ export async function recordSuccess(a: SourceAdapter, count: number, durationMs:
         ...(count > 0 ? { lastResultsAt: now } : {}),
         lastStatus: 'ok',
         lastCount: count,
+        lastInternships: answer.internships,
+        lastCached: Boolean(answer.cached),
+        lastPartial: Boolean(answer.partial),
+        ...(fetchedAt ? { lastFetchedAt: fetchedAt } : {}),
         lastDurationMs: durationMs,
         lastTrigger: trigger,
         lastError: '',
@@ -193,66 +237,118 @@ export interface TestResult {
   name: string;
   status: SourceStatus;
   note: string;
+  /** Usable listings that fit the test query. */
   count: number;
+  /** Listings the source returned in total, when it says so. */
+  parsed?: number;
   /** How many of the returned listings are internships. */
   internships?: number;
   durationMs: number;
-  samples: { title: string; company: string; applyUrl: string }[];
+  /** When this test finished. */
+  checkedAt: string;
+  /** The answer was reused from a cache; the source was not asked now. */
+  cached?: boolean;
+  /** When the source itself was read, for sources that say so. */
+  readAt?: string;
+  partial?: boolean;
+  samples: { title: string; company: string; location?: string; applyUrl: string }[];
+  /** A safe message, with a short code such as "timeout" or "rate_limit". */
   error?: string;
-  /** Link-only sources: their generated search links, checked offline (https, on the site or a Google search). */
+  errorCode?: string;
+  /** Link-only sites: the recorded decision. No request was sent. */
+  policyCheck?: { decision: AccessPolicy['decision']; url: string; checkedOn: string; needed: string };
+  /** Link-only sites: their homepage and generated search links, checked offline (https, on the site or a Google search). */
   linkCheck?: { total: number; valid: number; invalid: string[] };
 }
 
-/** A generated search link is usable when it is https and opens the site itself or a Google search. */
-export function isSafeSearchLink(url: string, homepage: string): boolean {
+/** A generated search link is usable when it is https and opens one of the source's own sites or a Google search. */
+export function isSafeSearchLink(url: string, ...ownPages: string[]): boolean {
   try {
     const u = new URL(url);
-    const site = new URL(homepage).hostname.replace(/^www\./, '').split('.').slice(-2).join('.');
     const host = u.hostname.replace(/^www\./, '');
-    return u.protocol === 'https:' && !u.username && (host === site || host.endsWith(`.${site}`) || host === 'google.com');
+    const own = ownPages.map((p) => new URL(p).hostname.replace(/^www\./, '').split('.').slice(-2).join('.'));
+    return u.protocol === 'https:' && !u.username && (host === 'google.com' || own.some((site) => host === site || host.endsWith(`.${site}`)));
   } catch {
     return false;
   }
 }
 
-/** Calls one source for real with the probe query and records the outcome. */
+/** The same minimum a listing needs to be stored: a title, a company and a public web address. */
+const isUsable = (j: RawJob) => Boolean(j.title?.trim() && j.company?.trim()) && !listingUrlProblem(j.applyUrl);
+
+/** The usable listings that are still open. Tests and searches count the same ones. */
+export function openListings(a: SourceAdapter, all: RawJob[]): RawJob[] {
+  const usable = all.filter(isUsable);
+  if (all.length && !usable.length) throw new UpstreamError(`${a.name} answered, but its listings have no title, company or valid link`, 'structure_changed');
+  return usable.filter((j) => !j.deadline || j.deadline.getTime() > Date.now());
+}
+
+/** Link-only sites: reports the recorded policy and checks the search links offline. Sends no request. */
+function checkPolicy(a: SourceAdapter): Partial<TestResult> {
+  const links = [{ label: 'Homepage', url: a.homepage }, ...(a.externalLinks?.(probeQuery()) ?? [])];
+  // The policy page counts as the source's own site: Y Combinator uses two domains.
+  const bad = links.filter((l) => !isSafeSearchLink(l.url, a.homepage, ...(a.policy ? [a.policy.url] : [])));
+  return {
+    ...(a.policy ? { policyCheck: { ...a.policy, needed: NEEDED[a.policy.decision] } } : {}),
+    linkCheck: { total: links.length, valid: links.length - bad.length, invalid: bad.map((l) => l.label) },
+    ...(bad.length ? { error: `${bad.length} of ${links.length} links are not valid`, errorCode: 'invalid_link' } : {}),
+  };
+}
+
+/** Calls one source for real with the probe query and records the outcome. Listings are not stored. */
 export async function testSource(a: SourceAdapter, ctx: SourceContext): Promise<TestResult> {
-  const base = { key: a.key, name: a.name, count: 0, durationMs: 0, samples: [] as TestResult['samples'] };
-  if (a.mode === 'external' || !a.search) {
-    // Nothing to call: check the search links it generates instead (no request is made).
-    const links = a.externalLinks?.(probeQuery()) ?? [];
-    const bad = links.filter((l) => !isSafeSearchLink(l.url, a.homepage));
-    return {
-      ...base,
-      ...sourceStatus(a),
-      linkCheck: { total: links.length, valid: links.length - bad.length, invalid: bad.map((l) => l.label) },
-      ...(links.length && !bad.length ? {} : { error: links.length ? `${bad.length} of ${links.length} search links are not valid` : 'No search links were generated' }),
-    };
-  }
-  const missing = missingCredentials(a);
-  if (missing.length) return { ...base, ...sourceStatus(a) };
+  const base = { key: a.key, name: a.name, count: 0, durationMs: 0, samples: [], checkedAt: new Date().toISOString() };
+  if (a.mode === 'external' || !a.search) return { ...base, ...sourceStatus(a), ...checkPolicy(a) };
+  if (missingCredentials(a).length) return { ...base, ...sourceStatus(a) };
+  const health = () => JobSource.findOne({ key: a.key }).lean();
+  const before = await health();
+  const paused = rateLimitPause(before);
+  if (paused) return { ...base, ...sourceStatus(a, before), error: paused, errorCode: 'rate_limit' };
+
   const started = Date.now();
+  const answer = observeAnswer(ctx);
+  const details = () => {
+    const { readAt, ...info } = answer.info();
+    return { ...info, readAt: readAt?.toISOString(), checkedAt: new Date().toISOString() };
+  };
   try {
-    const jobs = await withTimeout(a.search(probeQuery(), ctx), sourceTimeoutMs(a), `${a.name} timed out after ${Math.round(sourceTimeoutMs(a) / 1000)}s`);
+    const jobs = openListings(a, await withTimeout(a.search(probeQuery(), answer.ctx), sourceTimeoutMs(a), `${a.name} timed out after ${Math.round(sourceTimeoutMs(a) / 1000)}s`));
     const durationMs = Date.now() - started;
-    await recordSuccess(a, jobs.length, durationMs, 'test');
-    const h = await JobSource.findOne({ key: a.key }).lean();
+    const internships = jobs.filter((j) => j.isInternship).length;
+    await recordSuccess(a, jobs.length, durationMs, 'test', { ...answer.info(), internships });
     return {
       ...base,
-      ...sourceStatus(a, h),
+      ...sourceStatus(a, await health()),
+      ...details(),
       count: jobs.length,
-      internships: jobs.filter((j) => j.isInternship).length,
+      internships,
       durationMs,
       // Show internships first: general boards also return roles that matching later hides.
       samples: [...jobs]
-        .sort((a, b) => Number(Boolean(b.isInternship)) - Number(Boolean(a.isInternship)))
+        .sort((x, y) => Number(Boolean(y.isInternship)) - Number(Boolean(x.isInternship)))
         .slice(0, 3)
-        .map((j) => ({ title: j.title, company: j.company, applyUrl: j.applyUrl })),
+        .map((j) => ({ title: j.title, company: j.company, location: j.location || undefined, applyUrl: j.applyUrl })),
     };
   } catch (err) {
     const durationMs = Date.now() - started;
-    const { message } = await recordFailure(a, err, durationMs, 'test');
-    const h = await JobSource.findOne({ key: a.key }).lean();
-    return { ...base, ...sourceStatus(a, h), durationMs, error: message };
+    const { kind, message } = await recordFailure(a, err, durationMs, 'test');
+    return { ...base, ...sourceStatus(a, await health()), ...details(), durationMs, error: message, errorCode: kind };
   }
+}
+
+/** Every catalogued source counted once, by what its test showed. */
+export interface TestSummary {
+  withListings: number;
+  empty: number;
+  failed: number;
+  needsConfiguration: number;
+  /** Link-only sites, which are never tested. */
+  policyOnly: number;
+}
+
+export function summarizeTests(results: TestResult[], policyOnly: number): TestSummary {
+  const needsConfiguration = results.filter((r) => r.status === 'needs_key').length;
+  const failed = results.filter((r) => r.error).length;
+  const withListings = results.filter((r) => !r.error && r.count > 0).length;
+  return { withListings, empty: results.length - withListings - failed - needsConfiguration, failed, needsConfiguration, policyOnly };
 }

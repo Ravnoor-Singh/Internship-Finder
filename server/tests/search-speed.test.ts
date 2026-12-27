@@ -3,7 +3,7 @@
  * Providers are local fakes with fixed delays; timings are printed for docs/SEARCH_ENGINE.md.
  */
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
 import { ApiCache, Job, JobIdentity, JobMatch, JobSource, SearchHistory } from '../src/models/index.js';
 import { htmlToText } from '../src/utils/text.js';
@@ -335,5 +335,115 @@ describe('sources read by the Scrapling service', () => {
     expect((await answer('rate_limited')).status).toBe('rate_limited');
     Object.assign(env, { SCRAPLING_SERVICE_URL: '', SCRAPLING_SERVICE_TOKEN: '' });
     expect(sourceStatus(hasjob)).toMatchObject({ status: 'needs_key' });
+  });
+});
+
+describe('testing source connections', () => {
+  const saved = { ...env };
+  afterAll(() => Object.assign(env, saved));
+  const load = async () => ({ ...(await import('../src/services/sourceHealth.js')), hasjob: (await import('../src/integrations/sources/scrapling.js')).scrapedSources[0], ...(await import('../src/controllers/searchController.js')) });
+  const scraper = (reply: unknown) => {
+    Object.assign(env, { SCRAPLING_SERVICE_URL: 'https://scraper.example', SCRAPLING_SERVICE_TOKEN: 'secret-token' });
+    const urls: string[] = [];
+    return { urls, http: { postJson: async (url: string) => { urls.push(url); if (reply instanceof Error) throw reply; return reply; } } as never };
+  };
+  const intern = { externalId: '1', title: 'Software Engineer Intern', company: 'Initech', location: 'Pune', applyUrl: 'https://hasjob.co/initech/1' };
+  const adapter = (jobs: RawJob[]): SourceAdapter => ({ key: 'fake', name: 'Fake', homepage: 'https://fake.example/', mode: 'api', description: '', accessNotes: '', regions: [], isConfigured: () => true, search: async () => jobs });
+
+  it('reports what the scraping service really returned, and stores the health but no listing', async () => {
+    const { testSource, hasjob } = await load();
+    const readAt = new Date(Date.now() - 20 * 60_000).toISOString();
+    const { http, urls } = scraper({ ok: true, cached: true, partial: true, checkedAt: readAt, jobs: [intern, { ...intern, externalId: '2', title: 'Pastry Chef Intern' }] });
+    const r = await testSource(hasjob, { http });
+    expect(urls).toEqual(['https://scraper.example/v1/scrape/hasjob']);
+    expect(r).toMatchObject({ status: 'searchable', count: 1, parsed: 2, internships: 1, cached: true, partial: true, readAt });
+    expect(r.samples).toEqual([{ title: 'Software Engineer Intern', company: 'Initech', location: 'Pune', applyUrl: 'https://hasjob.co/initech/1' }]);
+    expect(Date.parse(r.checkedAt)).toBeGreaterThan(Date.now() - 10_000);
+    const h = await JobSource.findOne({ key: 'hasjob' }).lean();
+    expect(h).toMatchObject({ lastCount: 1, lastInternships: 1, lastCached: true, lastPartial: true, lastTrigger: 'test' });
+    expect(h!.lastFetchedAt!.toISOString()).toBe(readAt); // a reused answer is not newer than it is
+    expect(await Job.countDocuments()).toBe(0);
+  });
+
+  it('calls an empty answer connected, but never searchable', async () => {
+    const { testSource, hasjob } = await load();
+    expect(await testSource(hasjob, scraper({ ok: true, jobs: [] }))).toMatchObject({ status: 'no_results', count: 0, parsed: 0, samples: [] });
+  });
+
+  it('names a timeout, and says when the service is not set up without revealing its settings', async () => {
+    const { testSource, hasjob } = await load();
+    const slow = await testSource(hasjob, scraper(new UpstreamError('scraper.example did not answer in time', 'timeout')));
+    expect(slow).toMatchObject({ status: 'error', errorCode: 'timeout', error: 'the scraping service did not answer in time. Usually temporary.', samples: [] });
+    const off = scraper({ ok: true, jobs: [intern] });
+    env.SCRAPLING_SERVICE_TOKEN = '';
+    const r = await testSource(hasjob, off);
+    expect(r).toMatchObject({ status: 'needs_key', count: 0 });
+    expect(r.note).toContain('SCRAPLING_SERVICE_TOKEN');
+    expect(JSON.stringify(r)).not.toMatch(/secret-token|scraper\.example/);
+    expect(off.urls).toEqual([]);
+  });
+
+  it('counts only usable, open listings, and calls unreadable ones a changed structure', async () => {
+    const { testSource } = await load();
+    const r = await testSource(adapter([listing('a', 1), listing('a', 2, { applyUrl: 'javascript:alert(1)' }), listing('a', 3, { company: ' ' }), listing('a', 4, { deadline: new Date(Date.now() - 86400e3) })]), { http: {} as never });
+    expect(r).toMatchObject({ status: 'searchable', count: 1, cached: false, partial: false });
+    expect(await testSource(adapter([listing('a', 1, { applyUrl: '' })]), { http: {} as never })).toMatchObject({ status: 'structure_changed', errorCode: 'structure_changed', count: 0 });
+    // Only expired listings: the source works, there is just nothing open.
+    expect(await testSource(adapter([listing('a', 4, { deadline: new Date(Date.now() - 86400e3) })]), { http: {} as never })).toMatchObject({ status: 'no_results' });
+  });
+
+  it('a search judges listings like a test does', async () => {
+    await withSources({ broken: { jobs: [listing('broken', 1, { applyUrl: '' })] }, mixed: { jobs: [listing('mixed', 1), listing('mixed', 2, { deadline: new Date(Date.now() - 86400e3) })] } }, async () => {
+      await (await begin()).done();
+      expect(await JobSource.findOne({ key: 'broken' }).lean()).toMatchObject({ lastStatus: 'error', lastErrorKind: 'structure_changed' });
+      expect(await JobSource.findOne({ key: 'mixed' }).lean()).toMatchObject({ lastStatus: 'ok', lastCount: 1 });
+      expect(await Job.countDocuments()).toBe(1);
+    });
+  });
+
+  it('notices when the shared cache answered instead of the provider', async () => {
+    const { observeAnswer } = await load();
+    const { http } = await import('../src/utils/http.js');
+    const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]'));
+    try {
+      const ask = async () => {
+        const seen = observeAnswer({ http });
+        await seen.ctx.http.getJson('https://provider.example/list', { cacheTtlSec: 60 });
+        return seen.info().cached;
+      };
+      expect([await ask(), await ask()]).toEqual([false, true]);
+      expect(network).toHaveBeenCalledTimes(1);
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it('refreshes three sources at a time, and one failure does not hide the others', async () => {
+    const { testAllSources } = await load();
+    let active = 0;
+    let most = 0;
+    const busy = { delayMs: 40, onCall: () => { most = Math.max(most, ++active); setTimeout(() => active--, 35); } };
+    await withSources({ a: { ...busy, jobs: [listing('a', 1)] }, b: { ...busy, jobs: [] }, c: { ...busy, error: new UpstreamError('down', 'server', 503) }, d: { ...busy, jobs: [listing('d', 1)] }, e: { ...busy, jobs: [] } }, async () => {
+      ADAPTERS.push({ ...adapter([]), key: 'link', mode: 'external', search: () => { throw new Error('a link-only site was contacted'); } }, { ...adapter([]), key: 'unset', isConfigured: () => false, requiresCredentials: ['SOME_KEY'] });
+      let body: { results: { key: string }[]; summary: object } | undefined;
+      await testAllSources({} as never, { json: (b: never) => (body = b) } as never);
+      expect(body!.summary).toEqual({ withListings: 2, empty: 2, failed: 1, needsConfiguration: 1, policyOnly: 1 });
+      expect(body!.results.map((r) => r.key)).toEqual(['a', 'b', 'c', 'd', 'e', 'unset']);
+    });
+    expect(most).toBe(3);
+  });
+
+  it('a scheduled search stores each scraped listing once and never asks a link-only site', async () => {
+    const userId = new mongoose.Types.ObjectId((await newUser()).id);
+    await withSources({ board: { mode: 'scrape', jobs: [listing('board', 1)] } }, async () => {
+      const contacted = vi.fn();
+      ADAPTERS.push({ ...adapter([]), key: 'link', mode: 'external', search: async () => { contacted(); return []; } });
+      for (let i = 0; i < 2; i++) {
+        const h = await startSearch(userId, { trigger: 'scheduled', roles: ['Frontend Developer Intern'] }, { http });
+        await waitFor(async () => (await SearchHistory.findById(h._id).lean())?.status === 'completed');
+      }
+      expect(contacted).not.toHaveBeenCalled();
+      expect(await Job.countDocuments()).toBe(1);
+    });
   });
 });

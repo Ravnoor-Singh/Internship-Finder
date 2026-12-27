@@ -13,7 +13,7 @@ import {
   type StipendInfo,
   type WorkMode,
 } from '../../utils/jobParse.js';
-import { UpstreamError, type HttpClient } from '../../utils/http.js';
+import { UpstreamError, expectList, type HttpClient } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SearchQuery, type SourceAdapter } from './types.js';
 
 /**
@@ -120,7 +120,7 @@ interface GhJob {
 
 async function greenhouse(b: Board, http: HttpClient): Promise<Candidate[]> {
   const d = await http.getJson<{ jobs?: GhJob[] }>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(b.token)}/jobs`, LIST);
-  return (d.jobs ?? []).map((j) => ({
+  return expectList(d.jobs, 'greenhouse.io').map((j) => ({
     board: b,
     id: String(j.id),
     title: decodeEntities(j.title ?? ''),
@@ -159,7 +159,7 @@ const LEVER_INTERVAL: Record<string, Period> = { 'per-year-salary': 'year', 'per
 
 async function lever(b: Board, http: HttpClient): Promise<Candidate[]> {
   const d = await http.getJson<LeverJob[]>(`https://api.lever.co/v0/postings/${encodeURIComponent(b.token)}?mode=json`, { cacheTtlSec: CACHE });
-  return (Array.isArray(d) ? d : []).map((j) => {
+  return expectList(d, 'lever.co').map((j) => {
     const s = j.salaryRange;
     return {
       board: b,
@@ -206,7 +206,7 @@ async function ashby(b: Board, http: HttpClient): Promise<Candidate[]> {
     `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(b.token)}?includeCompensation=true`,
     { cacheTtlSec: CACHE },
   );
-  return (d.jobs ?? []).map((j) => {
+  return expectList(d.jobs, 'ashbyhq.com').map((j) => {
     const pay = j.compensation?.scrapeableCompensationSalarySummary || j.compensation?.compensationTierSummary;
     return {
       board: b,
@@ -288,7 +288,7 @@ export const companyboards: SourceAdapter = {
   internshipFocused: true,
   cacheSec: CACHE,
   isConfigured: () => boards().length > 0,
-  async search(q, { http }) {
+  async search(q, { http, report }) {
     const list = boards();
     const limit = pLimit(12);
     const details = pLimit(8);
@@ -308,6 +308,7 @@ export const companyboards: SourceAdapter = {
         try {
           const jobs = await limit(async () => (await FETCHERS[b.ats](b, http)).filter((c) => keepCandidate(q, c) && withinDays(c.postedAt, q.postedWithinDays)));
           const kept = jobs.some((c) => c.needsDetail) ? jobs.slice(0, MAX_DETAILS_PER_BOARD) : jobs;
+          if (kept.length < jobs.length) report?.({ partial: true });
           // Descriptions load as soon as their board answers, without waiting for the slowest board.
           await Promise.all(kept.filter((c) => c.needsDetail).map((c) => details(() => describe(c))));
           return kept;
@@ -318,7 +319,10 @@ export const companyboards: SourceAdapter = {
         }
       }),
     );
-    if (failures.length) logger.warn(`Company boards skipped: ${failures.join('; ')}`);
+    if (failures.length) {
+      logger.warn(`Company boards skipped: ${failures.join('; ')}`);
+      report?.({ partial: true });
+    }
     if (failures.length === list.length && list.length) throw new Error(`All ${list.length} company boards failed to load`);
     return perBoard.flat().map(toRawJob);
   },

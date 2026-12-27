@@ -46,14 +46,29 @@ export interface SearchQuery {
   rolesFromUser?: boolean;
 }
 
+/** What an adapter knows about its answer beyond the listings themselves. */
+export interface AnswerReport {
+  /** Listings the source returned, before those that do not fit the query were left out. */
+  parsed?: number;
+  /** The answer was saved earlier; the source was not asked now. */
+  cached?: boolean;
+  /** Some listings were left out (a page limit, or part of the source failed). */
+  partial?: boolean;
+  /** When the source itself was read. */
+  readAt?: Date;
+}
+
 export interface SourceContext {
   http: HttpClient;
+  report?: (r: AnswerReport) => void;
 }
 
 /** Why a platform's listings are not imported, and the page that says so (evidence: docs/source-compliance-matrix.md). */
 export interface AccessPolicy {
   decision: 'terms_restricted' | 'robots_disallowed' | 'login_required' | 'needs_authorization';
   url: string;
+  /** The day the page was last read (YYYY-MM-DD). */
+  checkedOn: string;
 }
 
 /** `scrape`: public pages read by the Scrapling service, only where the site allows it. */

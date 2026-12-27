@@ -4,15 +4,17 @@ import { currentUser } from '../middleware/auth.js';
 import pLimit from 'p-limit';
 import { conflict, notFound } from '../utils/errors.js';
 import { http } from '../utils/http.js';
-import { sourceStatus, testSource, type TestResult } from '../services/sourceHealth.js';
+import { sourceStatus, summarizeTests, testSource, type TestResult } from '../services/sourceHealth.js';
 import { expireStaleSearches, hasRunningSearch, sourceCatalog, startSearch } from '../services/searchService.js';
 import { buildSearchQuery } from '../services/queryBuilder.js';
 import { loadMatchContext } from '../services/userContext.js';
 import { ADAPTERS } from '../integrations/sources/index.js';
 
 /** While a source's last good answer is still cached, searches reuse it. */
-function freshUntil(h: { lastSuccessAt?: Date | null } | undefined, cacheSec?: number) {
-  const until = h?.lastSuccessAt && cacheSec ? h.lastSuccessAt.getTime() + cacheSec * 1000 : 0;
+function freshUntil(h: { lastSuccessAt?: Date | null; lastFetchedAt?: Date | null; lastCached?: boolean | null } | undefined, cacheSec?: number) {
+  // A reused answer whose age is unknown gets no time at all.
+  const read = h?.lastFetchedAt ?? (h?.lastCached ? undefined : h?.lastSuccessAt);
+  const until = read && cacheSec ? read.getTime() + cacheSec * 1000 : 0;
   return until > Date.now() ? new Date(until) : undefined;
 }
 
@@ -46,6 +48,9 @@ export async function listSources(req: Request, res: Response) {
       lastError: h?.lastError || undefined,
       lastErrorKind: h?.lastErrorKind || undefined,
       lastCount: h?.lastCount ?? 0,
+      lastInternships: h?.lastInternships ?? undefined,
+      lastCached: h?.lastCached ?? undefined,
+      lastPartial: h?.lastPartial ?? undefined,
       lastDurationMs: h?.lastDurationMs ?? undefined,
       freshUntil: freshUntil(h, adapter.cacheSec),
       lastTrigger: h?.lastTrigger,
@@ -99,7 +104,7 @@ export async function deleteSearch(req: Request, res: Response) {
 export async function testSourceConnection(req: Request, res: Response) {
   const adapter = ADAPTERS.find((a) => a.key === req.params.key);
   if (!adapter) throw notFound('Unknown source');
-  // Link-only sources are not called: their generated search links are checked instead.
+  // Link-only sources are never called: the result is their recorded policy.
   res.json({ result: await testSource(adapter, { http }) });
 }
 
@@ -108,5 +113,5 @@ export async function testAllSources(_req: Request, res: Response) {
   const limit = pLimit(3);
   const testable = ADAPTERS.filter((a) => a.mode !== 'external');
   const results: TestResult[] = await Promise.all(testable.map((a) => limit(() => testSource(a, { http }))));
-  res.json({ results });
+  res.json({ results, summary: summarizeTests(results, ADAPTERS.length - testable.length) });
 }

@@ -2,6 +2,7 @@ import { env } from '../../config/env.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferWorkMode, parseDate } from '../../utils/jobParse.js';
 import { logger } from '../../utils/logger.js';
+import { expectList } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface SimplifyListing {
@@ -44,16 +45,19 @@ export const simplify: SourceAdapter = {
   internshipFocused: true,
   cacheSec: 6 * 3600,
   isConfigured: () => repos().length > 0,
-  async search(q, { http }) {
+  async search(q, { http, report }) {
     const out: RawJob[] = [];
+    const failures: unknown[] = [];
     for (const { repo, branch } of repos()) {
       let listings: SimplifyListing[];
       try {
-        listings = await http.getJson<SimplifyListing[]>(
-          `https://raw.githubusercontent.com/${repo}/${branch}/.github/scripts/listings.json`,
-          { cacheTtlSec: 6 * 3600, timeoutMs: 60000 },
+        listings = expectList(
+          await http.getJson<SimplifyListing[]>(`https://raw.githubusercontent.com/${repo}/${branch}/.github/scripts/listings.json`, { cacheTtlSec: 6 * 3600, timeoutMs: 60000 }),
+          'github.com',
         );
       } catch (err) {
+        failures.push(err);
+        report?.({ partial: true });
         logger.warn(`Simplify repo ${repo} unavailable: ${(err as Error).message}`);
         continue;
       }
@@ -95,6 +99,7 @@ export const simplify: SourceAdapter = {
         });
       }
     }
+    if (failures.length === repos().length) throw failures[0];
     return out;
   },
 };

@@ -2,6 +2,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferEmploymentType, inferExperienceLevel, looksLikeInternship, parseDate } from '../../utils/jobParse.js';
+import { UpstreamError } from '../../utils/http.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface RssItem {
@@ -39,7 +40,8 @@ export const weworkremotely: SourceAdapter = {
     for (const feed of FEEDS) {
       const xml = await http.getText(feed, { cacheTtlSec: 3600 });
       const doc = parser.parse(xml);
-      const items: RssItem[] = [].concat(doc?.rss?.channel?.item ?? []);
+      if (doc?.rss?.channel === undefined) throw new UpstreamError('weworkremotely.com answered without its job feed', 'structure_changed');
+      const items: RssItem[] = [].concat(doc.rss.channel.item ?? []);
       for (const it of items) {
         const link = it.link ?? (typeof it.guid === 'string' ? it.guid : it.guid?.['#text']);
         if (!link || seen.has(link) || !it.title) continue;

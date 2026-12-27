@@ -196,6 +196,15 @@ describe('source adapters (mocked responses)', () => {
     expect(sent).not.toContain('riya');
   });
 
+  it('a changed format or a total failure is an error, never an empty success', async () => {
+    const ask = (s: (typeof ADAPTERS)[number], answer: unknown) => s.search!(q, { http: { getJson: async () => answer, getText: async () => String(answer) } as never });
+    for (const s of [remotive, remoteok, himalayas, simplify]) await expect(ask(s, { renamed: [] }), s.key).rejects.toMatchObject({ kind: 'structure_changed' });
+    await expect(ask(weworkremotely, '<html>Down for maintenance</html>')).rejects.toMatchObject({ kind: 'structure_changed' });
+    expect(await ask(weworkremotely, '<rss><channel><title>Jobs</title></channel></rss>')).toEqual([]);
+    const limited = new UpstreamError('HTTP 429', 'rate_limit', 429);
+    await expect(simplify.search!(q, { http: { getJson: async () => { throw limited; } } as never })).rejects.toBe(limited);
+  });
+
   it('external-only platforms build real search links', () => {
     const keys = externalSources.map((s) => s.key);
     expect(keys).toEqual(expect.arrayContaining(['internshala', 'linkedin', 'indeed', 'glassdoor', 'handshake', 'aicte', 'hiringcafe', 'welcometothejungle', 'wellfound', 'ycombinator', 'startupjobs']));
@@ -219,11 +228,14 @@ describe('source adapters (mocked responses)', () => {
         expect(s.policy?.url, s.key).toMatch(/^https:\/\//);
         s.externalLinks!(probeQuery());
         status[s.key] = sourceStatus(s, { lastStatus: 'ok', lastCount: 9, lastRunAt: new Date() }).status; // even a stale "ok" record cannot make it look searchable
-        expect((await testSource(s, { http })).count).toBe(0);
+        const r = await testSource(s, { http });
+        expect(r, s.key).toMatchObject({ count: 0, samples: [], policyCheck: { decision: status[s.key], url: s.policy!.url, checkedOn: '2026-12-28' }, linkCheck: { invalid: [] } });
+        expect(r.policyCheck!.needed.length).toBeGreaterThan(20);
+        expect(r.error).toBeUndefined();
       }
       expect(status).toEqual({
         internshala: 'terms_restricted', linkedin: 'terms_restricted', indeed: 'terms_restricted', welcometothejungle: 'terms_restricted', wellfound: 'terms_restricted', ycombinator: 'terms_restricted',
-        glassdoor: 'needs_authorization', hiringcafe: 'needs_authorization', startupjobs: 'needs_authorization',
+        glassdoor: 'terms_restricted', hiringcafe: 'terms_restricted', startupjobs: 'needs_authorization',
         handshake: 'login_required', aicte: 'robots_disallowed',
       });
       expect(http.calls).toEqual([]);
