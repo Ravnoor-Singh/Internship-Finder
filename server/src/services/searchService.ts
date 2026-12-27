@@ -13,7 +13,7 @@ import { loadMatchContext } from './userContext.js';
 import { loadRates } from './fxService.js';
 import { notify } from './notificationService.js';
 import { badRequest, conflict } from '../utils/errors.js';
-import { SOURCE_TIMEOUT_MS, coverageMissingCredentials, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
+import { SOURCE_TIMEOUT_MS, missingCredentials, recordFailure, recordSuccess, sourceStatus, withTimeout } from './sourceHealth.js';
 
 const running = new Set<string>(); // userIds with a search in progress in this instance
 
@@ -62,8 +62,6 @@ export interface StartSearchOptions {
 /** Which adapters a search will use, given the user's selection. */
 export function selectAdapters(selected: string[] | undefined): SourceAdapter[] {
   const keys = selected?.length ? new Set(selected) : null;
-  // Choosing a platform such as LinkedIn also runs the aggregator that brings its listings in.
-  if (keys) for (const a of ADAPTERS) if (keys.has(a.key)) for (const c of a.coveredBy ?? []) keys.add(c);
   return ADAPTERS.filter((a) => !keys || keys.has(a.key));
 }
 
@@ -115,7 +113,7 @@ export async function startSearch(userId: Types.ObjectId, opts: StartSearchOptio
       error: missingCredentials(a).length
         ? `Not searched: needs ${missingCredentials(a).join(' and ')} in server/.env${a.externalLinks ? '. Search links were added instead.' : ''}`
         : undefined,
-      // Live sources that also have search links (the SerpApi boards) keep them as a fallback.
+      // Live sources that also have search links keep them as a fallback.
       externalLinks: a.externalLinks?.(query) ?? [],
     })),
   });
@@ -191,7 +189,7 @@ async function runSearch(
         } catch (err) {
           // One failed source never stops the whole search.
           const { message } = await recordFailure(adapter, err, Date.now() - started, 'search');
-          // A source with search links falls back to them (e.g. SerpApi quota used up) instead of an error.
+          // A source with search links falls back to them instead of an error.
           const fallback = Boolean(adapter.externalLinks);
           await SearchHistory.updateOne(
             { _id: historyId, 'sources.key': adapter.key },
@@ -315,9 +313,7 @@ export function sourceCatalog() {
     regions: a.regions,
     internshipFocused: Boolean(a.internshipFocused),
     requiresCredentials: a.requiresCredentials ?? [],
-    // External platforms list the aggregator key that would bring their listings in.
-    missingCredentials: a.mode === 'external' ? coverageMissingCredentials(a) : missingCredentials(a),
-    coveredBy: a.coveredBy ?? [],
+    missingCredentials: missingCredentials(a),
     configured: a.mode === 'external' || !missingCredentials(a).length,
     /** Can be queried from the server right now (implemented, keys present). */
     runnable: a.mode !== 'external' && !missingCredentials(a).length && Boolean(a.search),

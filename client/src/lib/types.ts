@@ -160,7 +160,6 @@ export interface SourceInfo {
   consecutiveFailures: number;
   externalLinks: { label: string; url: string }[];
   /** External platforms: aggregator sources whose results include this platform's listings. */
-  coveredBy: string[];
 }
 
 /** What a source searched in one search run ("role · country"), left out for its budget, or could not serve. */

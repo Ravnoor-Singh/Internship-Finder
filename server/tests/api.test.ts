@@ -159,15 +159,15 @@ describe('preferences', () => {
     const def = (await agent.get('/api/preferences')).body.preferences;
     const saved = await agent.put('/api/preferences').send({ ...def, roles: ['Web Developer Intern'], sources: ['himalayas', 'jobicy', 'googlejobs', 'internshala'] });
     expect(saved.status).toBe(200);
-    expect(saved.body.preferences.sources).toEqual(['himalayas', 'googlejobs', 'internshala']);
+    expect(saved.body.preferences.sources).toEqual(['himalayas', 'internshala']);
     // A selection saved before the removal (only removed sources) still reads cleanly...
     const { UserPreferences } = await import('../src/models/index.js');
-    await UserPreferences.updateOne({ user: id }, { $set: { sources: ['arbeitnow', 'jobicy'] } });
+    await UserPreferences.updateOne({ user: id }, { $set: { sources: ['googlejobs', 'adzuna', 'jooble', 'jobicy'] } });
     const read = (await agent.get('/api/preferences')).body.preferences;
     expect(read.sources).toEqual([]);
     expect(read.roles).toEqual(['Web Developer Intern']);
     // ...and the database record itself is left untouched.
-    expect((await UserPreferences.findOne({ user: id }).lean())!.sources).toEqual(['arbeitnow', 'jobicy']);
+    expect((await UserPreferences.findOne({ user: id }).lean())!.sources).toEqual(['googlejobs', 'adzuna', 'jooble', 'jobicy']);
   });
 
   it('saves and validates preferences', async () => {
@@ -227,7 +227,7 @@ describe('discovery, matching, dashboard and tracking', () => {
       'frankfurter': { rates: { INR: 93, EUR: 0.91, GBP: 0.76 } },
     });
     const history = await startSearch(new mongoose.Types.ObjectId(userId), {
-      // 'jobicy' was removed from the app: it must be ignored, not searched. 'googlejobs' has no key here.
+      // 'jobicy' and 'googlejobs' were removed from the app: they must be ignored, not searched.
       sources: ['remotive', 'remoteok', 'himalayas', 'weworkremotely', 'simplify', 'internshala', 'jobicy', 'googlejobs'],
     }, { http });
     const done = await waitFor(async () => {
@@ -241,8 +241,7 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.himalayas.found).toBe(1);
     expect(byKey.internshala.status).toBe('external'); // its search links are still added
     expect(byKey.internshala.externalLinks.length).toBeGreaterThan(0);
-    expect(byKey.googlejobs.status).toBe('skipped');
-    expect(byKey.googlejobs.error).toMatch(/SERPAPI_API_KEY/);
+    expect(byKey.googlejobs).toBeUndefined();
     expect(byKey.jobicy).toBeUndefined();
     expect(http.calls.some((u) => /jobicy|serpapi|adzuna|jooble|arbeitnow/.test(u))).toBe(false);
     expect(done.totals.unique).toBeGreaterThanOrEqual(4);
@@ -260,18 +259,12 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(byKey.remotive.lastResultsAt).toBeTruthy();
     expect(byKey.remoteok).toMatchObject({ status: 'error', consecutiveFailures: 1 });
     expect(byKey.remoteok.lastError).toMatch(/503/);
-    for (const removed of ['arbeitnow', 'jobicy']) expect(byKey[removed]).toBeUndefined();
-    expect(byKey.googlejobs).toMatchObject({ status: 'needs_key', runnable: false, missingCredentials: ['SERPAPI_API_KEY'] });
-    expect(byKey.adzuna).toMatchObject({ status: 'needs_key', missingCredentials: ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY'] });
-    // LinkedIn listings would come in through Google Jobs, which has no key here.
-    expect(byKey.linkedin).toMatchObject({ status: 'needs_key', mode: 'external', missingCredentials: ['SERPAPI_API_KEY'], coveredBy: ['googlejobs'] });
+    for (const removed of ['arbeitnow', 'jobicy', 'googlejobs', 'adzuna', 'jooble']) expect(byKey[removed]).toBeUndefined();
+    expect(byKey.linkedin).toMatchObject({ status: 'external', mode: 'external', runnable: false, missingCredentials: [] });
     expect(byKey.handshake).toMatchObject({ status: 'login_required', runnable: false, method: 'External search (login required)' });
-    expect(byKey.wellfound.method).toBe('Public search discovery (SerpApi)');
-    expect(byKey.googlejobs.method).toBe('Aggregator API');
-    // The startup boards are live sources now; without a key they need one, and keep their search links.
-    expect(byKey.wellfound).toMatchObject({ status: 'needs_key', mode: 'api', runnable: false, missingCredentials: ['SERPAPI_API_KEY'] });
+    // The startup boards keep their search links.
+    expect(byKey.wellfound).toMatchObject({ status: 'external', mode: 'external', runnable: false });
     expect((byKey.wellfound.externalLinks as unknown[]).length).toBeGreaterThan(0);
-    expect(byKey.internshala).toMatchObject({ status: 'needs_key', runnable: false, coveredBy: ['googlejobs'] });
     // Never queried in this test run, so it must not claim to work.
     expect(byKey.companyboards).toMatchObject({ status: 'not_tested', runnable: true });
     // Secrets never reach the client.
@@ -297,8 +290,7 @@ describe('discovery, matching, dashboard and tracking', () => {
     expect(links.body.result).toMatchObject({ status: 'login_required', count: 0, linkCheck: { valid: 1, total: 1, invalid: [] } });
     await agent.post('/api/sources/not-a-source/test').expect(404);
     await agent.post('/api/sources/jobicy/test').expect(404); // removed source
-    const keyed = await agent.post('/api/sources/googlejobs/test').expect(200);
-    expect(keyed.body.result).toMatchObject({ status: 'needs_key', count: 0 });
+    await agent.post('/api/sources/googlejobs/test').expect(404); // removed source
 
     const { testSource } = await import('../src/services/sourceHealth.js');
     const { remotive } = await import('../src/integrations/sources/remotive.js');
@@ -439,66 +431,6 @@ describe('discovery, matching, dashboard and tracking', () => {
   });
 });
 
-describe('SerpApi startup boards', () => {
-  it('caches SerpApi responses in MongoDB for 6 hours, without the API key, and reuses them', async () => {
-    const { env } = await import('../src/config/env.js');
-    const { serpSearch } = await import('../src/integrations/sources/serpapi.js');
-    const { ApiCache } = await import('../src/models/index.js');
-    const saved = env.SERPAPI_API_KEY;
-    env.SERPAPI_API_KEY = 'secret-key-123';
-    try {
-      const http = fakeHttp({
-        'site%3Awellfound.com': { organic_results: [{ title: 'Intern at Acme', link: 'https://wellfound.com/jobs/1-intern' }] },
-        'site%3Astartup.jobs': { error: "Google hasn't returned any results for this query." },
-      });
-      const first = await serpSearch({ engine: 'google', q: 'site:wellfound.com intern' }, http);
-      // Same request with parameters in another order: answered from the database.
-      const again = await serpSearch({ q: 'site:wellfound.com intern', engine: 'google' }, http);
-      expect(again).toEqual(first);
-      // "No results" is cached too, so it is not paid for twice.
-      await serpSearch({ engine: 'google', q: 'site:startup.jobs intern' }, http);
-      await serpSearch({ engine: 'google', q: 'site:startup.jobs intern' }, http);
-      expect(http.calls).toHaveLength(2);
-      const docs = await ApiCache.find().lean();
-      expect(docs).toHaveLength(2);
-      for (const d of docs) {
-        expect(JSON.stringify(d)).not.toContain('secret-key-123');
-        const ttlH = (d.expiresAt.getTime() - Date.now()) / 3600e3;
-        expect(ttlH).toBeGreaterThan(5.9);
-        expect(ttlH).toBeLessThanOrEqual(6);
-      }
-    } finally {
-      env.SERPAPI_API_KEY = saved;
-    }
-  });
-
-  it('falls back to the board\'s search links when the SerpApi quota is used up', async () => {
-    const { env } = await import('../src/config/env.js');
-    const { agent, id } = await newUser();
-    const def = (await agent.get('/api/preferences')).body.preferences;
-    await agent.put('/api/preferences').send({ ...def, roles: ['Software Engineer Intern'] }).expect(200);
-    const saved = env.SERPAPI_API_KEY;
-    env.SERPAPI_API_KEY = 'k';
-    try {
-      const http = fakeHttp({ 'serpapi.com': { error: 'Your account has run out of searches.' }, frankfurter: { rates: { INR: 93 } } });
-      const history = await startSearch(new mongoose.Types.ObjectId(id), { sources: ['wellfound'] }, { http });
-      const done = await waitFor(async () => {
-        const h = await SearchHistory.findById(history._id).lean();
-        return h?.status === 'completed' ? h : null;
-      });
-      const wf = done.sources.find((x) => x.key === 'wellfound')!;
-      expect(wf.status).toBe('skipped');
-      expect(wf.error).toMatch(/^Live search unavailable \(Monthly search quota used up \(SerpApi\).*Search links were added instead\.$/);
-      expect(wf.externalLinks.length).toBeGreaterThan(0);
-      // A finished search no longer blocks the next one (it used to, until notifications were sent).
-      const next = await startSearch(new mongoose.Types.ObjectId(id), { sources: ['wellfound'] }, { http });
-      await waitFor(async () => ((await SearchHistory.findById(next._id).lean())?.status === 'completed' ? true : null));
-    } finally {
-      env.SERPAPI_API_KEY = saved;
-    }
-  });
-});
-
 describe('database connection', () => {
   it('re-opens a dropped connection before handling a request, once for many waiting requests', async () => {
     const { connectDatabase, ensureDatabase } = await import('../src/config/db.js');
@@ -512,206 +444,6 @@ describe('database connection', () => {
     expect(mongoose.connection.readyState).toBe(1);
     await ensureDatabase(); // already connected: nothing to do
     expect(await User.countDocuments()).toBeGreaterThanOrEqual(0);
-  });
-});
-
-describe('SerpApi cache and cross-instance coordination (MongoDB)', () => {
-  // Every "instance" below is a separate SerpApi service (own memory and in-flight map)
-  // sharing the real test MongoDB, as separate serverless instances share Atlas.
-  const okBody = { jobs_results: [{ job_id: 'x1', title: 'Software Engineer Intern' }] };
-  const fakeUpstream = (reply: () => unknown, delayMs = 0) => {
-    const calls: string[] = [];
-    return {
-      calls,
-      http: {
-        async getJson<T>(url: string) {
-          calls.push(url);
-          if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
-          const v = reply();
-          if (v instanceof Error) throw v;
-          return v as T;
-        },
-        async getText() { return ''; },
-        async postJson<T>() { return {} as T; },
-      },
-    };
-  };
-  let env: typeof import('../src/config/env.js')['env'];
-  let serpMod: typeof import('../src/integrations/sources/serpapi.js');
-  let ApiCache: typeof import('../src/models/index.js')['ApiCache'];
-  let saved = '';
-  const fast = { pollMinMs: 20, pollMaxMs: 60, waitMs: 3000 };
-  const params = (q: string) => ({ engine: 'google_jobs', q, location: 'Germany', hl: 'en' });
-  const lockOf = (q: string) => ApiCache.findOne({ key: `lock:${serpMod.serpCacheKey(params(q))}` }).lean();
-  const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  beforeAll(async () => {
-    ({ env } = await import('../src/config/env.js'));
-    serpMod = await import('../src/integrations/sources/serpapi.js');
-    ({ ApiCache } = await import('../src/models/index.js'));
-    saved = env.SERPAPI_API_KEY;
-    env.SERPAPI_API_KEY = 'k';
-    await ApiCache.init(); // the unique key index must exist for the atomic lease
-  });
-  afterAll(() => {
-    env.SERPAPI_API_KEY = saved;
-  });
-  beforeEach(async () => {
-    await ApiCache.deleteMany({});
-  });
-
-  it('serves a later instance from MongoDB, and asks SerpApi again once the entry has expired', async () => {
-    const { http, calls } = fakeUpstream(() => okBody);
-    await serpMod.createSerpService(fast).search(params('persist'), http);
-    const b = serpMod.createSerpService(fast); // a different instance: empty memory
-    await b.search(params('persist'), http);
-    expect(calls).toHaveLength(1);
-    expect(b.outcomes).toEqual(['cache']);
-    expect(await ApiCache.countDocuments({ provider: 'serpapi-lock' })).toBe(0); // no lease left behind
-    await ApiCache.updateOne({ key: serpMod.serpCacheKey(params('persist')) }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-    await serpMod.createSerpService(fast).search(params('persist'), http);
-    expect(calls).toHaveLength(2);
-  });
-
-  it('makes one SerpApi call when several instances send the same request at once', async () => {
-    const { http, calls } = fakeUpstream(() => okBody, 150);
-    const instances = Array.from({ length: 6 }, () => serpMod.createSerpService(fast));
-    const results = await Promise.all(instances.map((i) => i.search(params('race'), http)));
-    expect(calls).toHaveLength(1);
-    for (const r of results) expect(r).toEqual(okBody);
-    const outcomes = instances.flatMap((i) => i.outcomes);
-    expect(outcomes.filter((o) => o === 'fetched')).toHaveLength(1);
-    expect(outcomes.filter((o) => o === 'waited' || o === 'cache')).toHaveLength(5);
-  });
-
-  it('lets only one of many simultaneous contenders take a lease (atomic upsert on the unique key)', async () => {
-    const { http, calls } = fakeUpstream(() => okBody, 100);
-    await Promise.all(Array.from({ length: 20 }, () => serpMod.createSerpService(fast).search(params('atomic'), http)));
-    expect(calls).toHaveLength(1);
-  });
-
-  it('renews the lease while a slow request runs, so others keep waiting instead of paying again', async () => {
-    const tuning = { ...fast, leaseMs: 150, renewEveryMs: 40 };
-    const { http, calls } = fakeUpstream(() => okBody, 600); // runs 4x longer than the lease
-    const a = serpMod.createSerpService(tuning).search(params('renew'), http);
-    await sleepMs(300); // well past the initial lease: only renewal keeps it alive
-    const lease = await lockOf('renew');
-    expect(lease).toBeTruthy();
-    expect(lease!.expiresAt.getTime()).toBeGreaterThan(Date.now());
-    const b = serpMod.createSerpService(tuning).search(params('renew'), http);
-    await Promise.all([a, b]);
-    expect(calls).toHaveLength(1);
-    expect(await lockOf('renew')).toBeNull(); // released after completion
-  });
-
-  it('never lets a holder whose lease expired delete or extend the new holder\'s lease', async () => {
-    // A: short lease, no renewal in time, slow call. B takes the expired lease over.
-    const slowA = fakeUpstream(() => okBody, 500);
-    const a = serpMod.createSerpService({ ...fast, leaseMs: 100, renewEveryMs: 60_000 }).search(params('ownership'), slowA.http);
-    await sleepMs(200);
-    const slowB = fakeUpstream(() => okBody, 700);
-    const b = serpMod.createSerpService({ ...fast, leaseMs: 5000, renewEveryMs: 60_000 }).search(params('ownership'), slowB.http);
-    await sleepMs(150);
-    const ownerB = (await lockOf('ownership'))!.owner;
-    await a; // A finishes and "releases": it must not touch B's lease
-    const after = await lockOf('ownership');
-    expect(after?.owner).toBe(ownerB);
-    // An unauthorised release (another owner token) is a no-op as well.
-    await ApiCache.deleteOne({ key: `lock:${serpMod.serpCacheKey(params('ownership'))}`, owner: 'not-the-owner' });
-    expect((await lockOf('ownership'))?.owner).toBe(ownerB);
-    await b;
-    expect(await lockOf('ownership')).toBeNull();
-  });
-
-  it('waits for another instance that is already making the request, and uses its answer', async () => {
-    const key = serpMod.serpCacheKey(params('shared'));
-    await ApiCache.create({ key: `lock:${key}`, provider: 'serpapi-lock', body: '{}', owner: 'other-instance', expiresAt: new Date(Date.now() + 30_000) });
-    const { http, calls } = fakeUpstream(() => okBody);
-    const svc = serpMod.createSerpService(fast);
-    const waiting = svc.search<{ jobs_results?: { job_id: string }[] }>(params('shared'), http);
-    setTimeout(() => void ApiCache.create({ key, provider: 'serpapi', body: JSON.stringify({ jobs_results: [{ job_id: 'from-other-instance' }] }), expiresAt: new Date(Date.now() + 60_000) }), 200);
-    const r = await waiting;
-    expect(calls).toHaveLength(0);
-    expect(r.jobs_results?.[0].job_id).toBe('from-other-instance');
-    expect(svc.outcomes).toEqual(['waited']);
-  });
-
-  it('gives up with an explicit error, without paying, when the other instance never answers', async () => {
-    const key = serpMod.serpCacheKey(params('stuck'));
-    await ApiCache.create({ key: `lock:${key}`, provider: 'serpapi-lock', body: '{}', owner: 'busy-instance', expiresAt: new Date(Date.now() + 60_000) });
-    const { http, calls } = fakeUpstream(() => okBody);
-    await expect(serpMod.createSerpService({ ...fast, waitMs: 300 }).search(params('stuck'), http)).rejects.toMatchObject({ kind: 'timeout', message: expect.stringMatching(/still running in another instance/) });
-    expect(calls).toHaveLength(0);
-    expect((await lockOf('stuck'))?.owner).toBe('busy-instance'); // a waiter never deletes someone else's lease
-  });
-
-  it('takes over a lease whose holder died (expired), or that was released without an answer', async () => {
-    const stale = serpMod.serpCacheKey(params('stale'));
-    await ApiCache.create({ key: `lock:${stale}`, provider: 'serpapi-lock', body: '{}', owner: 'dead-instance', expiresAt: new Date(Date.now() - 1000) });
-    const a = fakeUpstream(() => okBody);
-    await serpMod.createSerpService(fast).search(params('stale'), a.http);
-    expect(a.calls).toHaveLength(1);
-
-    const failed = serpMod.serpCacheKey(params('holder-failed'));
-    await ApiCache.create({ key: `lock:${failed}`, provider: 'serpapi-lock', body: '{}', owner: 'failing-instance', expiresAt: new Date(Date.now() + 30_000) });
-    const b = fakeUpstream(() => okBody);
-    const waiting = serpMod.createSerpService(fast).search(params('holder-failed'), b.http);
-    setTimeout(() => void ApiCache.deleteOne({ key: `lock:${failed}`, owner: 'failing-instance' }).exec(), 150);
-    await waiting;
-    expect(b.calls).toHaveLength(1);
-    expect(await ApiCache.countDocuments({ provider: 'serpapi-lock' })).toBe(0);
-  });
-
-  it('releases its lease and caches nothing when SerpApi fails or times out, so a retry can run', async () => {
-    const { UpstreamError } = await import('../src/utils/http.js');
-    for (const failure of [{ error: 'Your account has run out of searches.' }, new UpstreamError('serpapi.com did not answer in time', 'timeout')]) {
-      await ApiCache.deleteMany({});
-      let fail = true;
-      const { http, calls } = fakeUpstream(() => (fail ? failure : okBody));
-      const svc = serpMod.createSerpService(fast);
-      await expect(svc.search(params('fails'), http)).rejects.toBeInstanceOf(UpstreamError);
-      expect(await ApiCache.countDocuments({})).toBe(0); // no cached failure, no leftover lease
-      fail = false;
-      await expect(svc.search(params('fails'), http)).resolves.toEqual(okBody);
-      expect(calls).toHaveLength(2);
-    }
-  });
-
-  it('keeps different requests independent across instances', async () => {
-    const { http, calls } = fakeUpstream(() => okBody, 80);
-    await Promise.all([
-      serpMod.createSerpService(fast).search(params('React Developer internship'), http),
-      serpMod.createSerpService(fast).search(params('Node.js Developer internship'), http),
-      serpMod.createSerpService(fast).search({ ...params('React Developer internship'), location: 'Norway' }, http),
-    ]);
-    expect(calls).toHaveLength(3);
-  });
-
-  it('degrades deliberately when MongoDB cannot take the lease: still answers, one call per instance', async () => {
-    const { vi } = await import('vitest');
-    const realUpdate = ApiCache.updateOne.bind(ApiCache);
-    const spy = vi.spyOn(ApiCache, 'updateOne').mockImplementation(((filter: { key?: string }, ...rest: unknown[]) =>
-      String(filter?.key).startsWith('lock:') ? Promise.reject(new Error('connection reset')) : (realUpdate as (...a: unknown[]) => unknown)(filter, ...rest)) as never);
-    try {
-      const { http, calls } = fakeUpstream(() => okBody, 50);
-      const svc = serpMod.createSerpService(fast);
-      const results = await Promise.all(Array.from({ length: 4 }, () => svc.search(params('db-down'), http)));
-      for (const r of results) expect(r).toEqual(okBody);
-      expect(calls).toHaveLength(1); // still deduplicated within the instance
-      expect(svc.outcomes).toContain('fetched-uncoordinated');
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it('still answers when the cache cannot be written', async () => {
-    const { vi } = await import('vitest');
-    const spy = vi.spyOn(ApiCache, 'updateOne').mockImplementation((() => Promise.reject(new Error('disk full'))) as never);
-    try {
-      const { http } = fakeUpstream(() => okBody);
-      await expect(serpMod.createSerpService(fast).search(params('write-fails'), http)).resolves.toEqual(okBody);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 

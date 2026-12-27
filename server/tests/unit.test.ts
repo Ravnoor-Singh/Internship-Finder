@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { extractSkills, canonicalSkill } from '../src/services/skills.js';
 import { analyzeResume } from '../src/services/resumeAnalyzer.js';
 import { parseLocation, acceptsCountry } from '../src/utils/geo.js';
-import { parseStipend, looksLikeInternship, inferExperienceLevel, inferWorkMode, parseRelativeDate } from '../src/utils/jobParse.js';
+import { parseStipend, looksLikeInternship, inferExperienceLevel, inferWorkMode } from '../src/utils/jobParse.js';
 import { matchJob, type MatchPreferences, type MatchProfile, type MatchableJob } from '../src/services/matchingService.js';
 import { buildSearchQuery, searchPhraseOfRole } from '../src/services/queryBuilder.js';
 import { setRatesForTest } from '../src/services/fxService.js';
@@ -89,7 +89,6 @@ describe('job attribute parsing', () => {
     expect(inferExperienceLevel('Junior Developer')).toBe('entry');
     expect(inferWorkMode('Hybrid - London')).toBe('hybrid');
     expect(inferWorkMode('Remote in USA')).toBe('remote');
-    expect(parseRelativeDate('3 days ago')!.getTime()).toBeLessThan(Date.now() - 2.5 * 86400e3);
   });
   it('canonicalises URLs for duplicate detection', () => {
     expect(canonicalizeUrl('https://www.Example.com/jobs/1/?utm_source=x&ref=y#apply')).toBe('https://example.com/jobs/1');

@@ -142,13 +142,3 @@ export function parseDate(v: unknown): Date | undefined {
   if (d.getFullYear() < 2000 || d.getTime() > Date.now() + 365 * 24 * 3600 * 1000 * 2) return undefined;
   return d;
 }
-
-/** Turns relative dates like "3 days ago" into absolute dates. */
-export function parseRelativeDate(s: string | undefined): Date | undefined {
-  if (!s) return undefined;
-  const m = s.match(/(\d+)\+?\s*(minute|hour|day|week|month)s?\s*ago/i);
-  if (!m) return parseDate(s);
-  const n = Number(m[1]);
-  const mult = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3, month: 30 * 86400e3 }[m[2].toLowerCase() as 'day'];
-  return new Date(Date.now() - n * mult);
-}

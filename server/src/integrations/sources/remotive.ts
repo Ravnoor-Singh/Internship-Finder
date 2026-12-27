@@ -1,6 +1,7 @@
 import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferEmploymentType, inferExperienceLevel, looksLikeInternship, parseDate, parseStipend } from '../../utils/jobParse.js';
+import { allPhrases, searchPhrases } from './searchPlan.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface RemotiveJob {
@@ -29,7 +30,7 @@ export const remotive: SourceAdapter = {
   regions: ['Remote'],
   isConfigured: () => true,
   async search(q, { http }) {
-    const terms = q.queries.slice(0, 3);
+    const terms = allPhrases(searchPhrases(q)).slice(0, 3);
     const seen = new Set<number>();
     const out: RawJob[] = [];
     for (const term of terms) {

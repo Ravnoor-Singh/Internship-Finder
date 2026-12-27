@@ -81,7 +81,7 @@ export default function Sources() {
     <div>
       <PageHeader
         title="Job sources"
-        description="Which websites return real listings right now. Listings come from official APIs, public feeds and a permitted search provider (SerpApi, which reads Google's index). Sites that need a login, or allow none of these, get search links you open yourself; their listings are not imported. We never bypass logins or anti-bot protection."
+        description="Which websites return real listings right now. Listings come from free official APIs and public feeds. Sites that need a login, or allow none of these, get search links you open yourself; their listings are not imported. We never bypass logins or anti-bot protection."
         actions={
           <Button variant="secondary" icon={<RefreshCw className={`size-4 ${testAll.isPending ? 'animate-spin' : ''}`} />} loading={testAll.isPending} onClick={() => testAll.mutate()}>
             {testAll.isPending ? 'Testing sources…' : 'Refresh sources'}
@@ -142,7 +142,7 @@ export default function Sources() {
                         <CheckTimes s={s} />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
-                        {s.mode === 'external' ? <span className="text-zinc-400">{s.coveredBy.length ? 'Via aggregator' : 'Links only'}</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
+                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? s.lastCount : <span className="text-zinc-400">—</span>}
                         {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
                         {r?.linkCheck ? (
                           <p className={`text-xs ${r.linkCheck.valid === r.linkCheck.total && r.linkCheck.total > 0 ? 'text-zinc-500' : 'text-red-600'}`}>
@@ -193,7 +193,7 @@ export default function Sources() {
       <p className="mt-4 text-xs text-zinc-500">
         "Test connection" sends one real request with a broad internship query ("Software Engineer Intern") and records the result. A source is only marked Searchable after it has
         returned real listings. "Check links" verifies the search links a link-only source generates, without contacting the site. Provider responses are cached for 1–6 hours to
-        respect rate limits and the SerpApi search quota.
+        respect rate limits.
       </p>
     </div>
   );

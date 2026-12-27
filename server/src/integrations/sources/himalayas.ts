@@ -1,6 +1,7 @@
 import { htmlToText, decodeEntities } from '../../utils/text.js';
 import { parseLocation } from '../../utils/geo.js';
 import { inferExperienceLevel, looksLikeInternship, parseDate, type Period } from '../../utils/jobParse.js';
+import { allPhrases, searchPhrases } from './searchPlan.js';
 import { isRelevant, withinDays, type RawJob, type SourceAdapter } from './types.js';
 
 interface HimalayasJob {
@@ -36,7 +37,7 @@ export const himalayas: SourceAdapter = {
   regions: ['Remote'],
   isConfigured: () => true,
   async search(q, { http }) {
-    const terms = [...new Set([...q.queries.slice(0, 3), ...(q.internshipFocus ? ['intern'] : [])])].slice(0, 4);
+    const terms = [...new Set([...allPhrases(searchPhrases(q)).slice(0, 3), ...(q.internshipFocus ? ['intern'] : [])])];
     const seen = new Set<string>();
     const out: RawJob[] = [];
     for (const term of terms) {

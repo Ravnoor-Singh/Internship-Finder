@@ -28,7 +28,7 @@ export async function listSources(req: Request, res: Response) {
   const sources = sourceCatalog().map((s) => {
     const h = byKey.get(s.key);
     const adapter = ADAPTERS.find((a) => a.key === s.key)!;
-    const st = sourceStatus(adapter, h, (k) => byKey.get(k));
+    const st = sourceStatus(adapter, h);
     return {
       ...s,
       status: st.status,

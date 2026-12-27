@@ -1,14 +1,13 @@
 import { coreOfRole } from '../../services/queryBuilder.js';
+import { rolePhrases } from './searchPlan.js';
 import type { ExternalLink, SearchQuery, SourceAdapter } from './types.js';
 
 /**
  * Platforms that do not offer a public API or feed and whose terms do not
  * allow automated collection. For these we only build search links that open
  * the platform itself, so the user searches there directly (and can import a
- * listing they like with "Manual import"). Where an aggregator API indexes a
- * platform (`coveredBy`), its listings also arrive through that aggregator.
- * HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator and Startup.jobs
- * are searched through SerpApi instead: see serpboards.ts.
+ * listing they like with "Manual import"). The access decision for each
+ * platform, with its reason and date, is in docs/SOURCES.md.
  */
 
 const enc = encodeURIComponent;
@@ -25,6 +24,13 @@ function make(
   return { ...rest, mode: 'external', isConfigured: () => true, externalLinks: links };
 }
 
+const google = (site: string, q: string) => `https://www.google.com/search?q=${enc(`site:${site} ${q}`)}`;
+/** The user's first roles as search phrases (links are kept to a useful few). */
+const linkRoles = (q: SearchQuery, n = 2) => rolePhrases(q).slice(0, n);
+/** " Germany" for a Google search when the user picked countries (the first one), else nothing. */
+const where = (q: SearchQuery) => (q.countries[0] ? ` ${q.countries[0]}` : '');
+const isSoftware = (p: string) => /software (engineer|developer|development)/i.test(p);
+
 const NO_API = 'No public API or feed. Automated collection is not permitted, so we build search links that open the site directly.';
 
 export const externalSources: SourceAdapter[] = [
@@ -32,10 +38,9 @@ export const externalSources: SourceAdapter[] = [
     key: 'internshala',
     name: 'Internshala',
     homepage: 'https://internshala.com/',
-    description: "India's largest internship platform. Listings come in through Google Jobs (SerpAPI) when its key is set.",
-    accessNotes: `${NO_API} Google Jobs indexes many Internshala listings, so they appear in your results marked "via Internshala" once SERPAPI_API_KEY is set. Found something else? Paste its link into Manual Import.`,
+    description: "India's largest internship platform.",
+    accessNotes: `${NO_API} Found something? Paste its link into Manual Import.`,
     regions: ['India', 'Remote'],
-    coveredBy: ['googlejobs'],
     internshipFocused: true,
     links: (q) => {
       const first = q.skillTerms[0] ?? q.queries[0] ?? 'software';
@@ -55,10 +60,9 @@ export const externalSources: SourceAdapter[] = [
     key: 'linkedin',
     name: 'LinkedIn Jobs',
     homepage: 'https://www.linkedin.com/jobs/',
-    description: 'Largest professional network. Listings come in through Google Jobs (SerpAPI) when its key is set.',
-    accessNotes: `${NO_API} Search requires a LinkedIn login for full results. Google Jobs indexes LinkedIn listings, so they appear in your results marked "via LinkedIn" once SERPAPI_API_KEY is set.`,
+    description: 'Largest professional network.',
+    accessNotes: `${NO_API} Full results need a LinkedIn login.`,
     regions: ['Worldwide'],
-    coveredBy: ['googlejobs'],
     links: (q) =>
       topQueries(q).flatMap((t) =>
         (q.countries.length ? q.countries.slice(0, 2) : ['Worldwide']).map((c) => ({
@@ -71,10 +75,9 @@ export const externalSources: SourceAdapter[] = [
     key: 'indeed',
     name: 'Indeed',
     homepage: 'https://www.indeed.com/',
-    description: 'Global job board. Listings come in through Google Jobs (SerpAPI) when its key is set.',
-    accessNotes: `${NO_API} The Indeed Publisher API is closed to new developers. Google Jobs indexes Indeed listings, so they appear in your results marked "via Indeed" once SERPAPI_API_KEY is set.`,
+    description: 'Global job board.',
+    accessNotes: `${NO_API} The Indeed Publisher API is closed to new developers.`,
     regions: ['Worldwide'],
-    coveredBy: ['googlejobs'],
     links: (q) => {
       const domains: Record<string, string> = { India: 'in.indeed.com', 'United Kingdom': 'uk.indeed.com', Germany: 'de.indeed.com', Canada: 'ca.indeed.com', Singapore: 'sg.indeed.com', Netherlands: 'nl.indeed.com', France: 'fr.indeed.com', Switzerland: 'ch.indeed.com' };
       const countries = q.countries.length ? q.countries.slice(0, 2) : ['United States'];
@@ -87,10 +90,9 @@ export const externalSources: SourceAdapter[] = [
     key: 'glassdoor',
     name: 'Glassdoor',
     homepage: 'https://www.glassdoor.com/',
-    description: 'Jobs with company reviews. Listings come in through Google Jobs (SerpAPI) when its key is set.',
-    accessNotes: `${NO_API} Google Jobs indexes Glassdoor listings, so they appear in your results marked "via Glassdoor" once SERPAPI_API_KEY is set.`,
+    description: 'Jobs with company reviews.',
+    accessNotes: NO_API,
     regions: ['Worldwide'],
-    coveredBy: ['googlejobs'],
     links: (q) => topQueries(q, 1).map((t) => ({ label: `Glassdoor: "${t}"`, url: `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${enc(t)}` })),
   }),
   make({
@@ -114,5 +116,66 @@ export const externalSources: SourceAdapter[] = [
     regions: ['India'],
     internshipFocused: true,
     links: () => [{ label: 'AICTE Internship Portal', url: 'https://internship.aicte-india.org/' }],
+  }),
+  make({
+    key: 'hiringcafe',
+    name: 'HiringCafe',
+    homepage: 'https://hiringcafe.com/',
+    description: 'Job search engine that indexes company career pages.',
+    accessNotes: NO_API,
+    regions: ['Worldwide'],
+    links: (q) =>
+      linkRoles(q).map((t) => ({
+        label: `HiringCafe: "${t} intern"`,
+        url: `https://hiringcafe.com/?searchState=${enc(JSON.stringify({ searchQuery: `${t} intern` }))}`,
+      })),
+  }),
+  make({
+    key: 'welcometothejungle',
+    name: 'Welcome to the Jungle',
+    homepage: 'https://www.welcometothejungle.com/',
+    description: 'Startup and tech jobs, strong in France and Europe.',
+    accessNotes: NO_API,
+    regions: ['Europe', 'France', 'United States'],
+    links: (q) =>
+      linkRoles(q).map((t) => ({
+        label: `Welcome to the Jungle: "${t}" (internships)`,
+        url: `https://www.welcometothejungle.com/en/jobs?query=${enc(t)}&refinementList%5Bcontract_type%5D%5B%5D=internship`,
+      })),
+  }),
+  make({
+    key: 'wellfound',
+    name: 'Wellfound',
+    homepage: 'https://wellfound.com/',
+    description: 'Startup jobs (formerly AngelList Talent).',
+    accessNotes: NO_API,
+    regions: ['Worldwide'],
+    // Wellfound's own search needs a login, so the link is a Google search of its public job pages.
+    links: (q) => [
+      ...linkRoles(q).map((t) => ({ label: `Wellfound via Google: "${t} intern"${where(q)}`, url: google('wellfound.com/jobs', `"${t} intern"${where(q)}`) })),
+      ...(linkRoles(q).some(isSoftware) ? [{ label: 'Wellfound: software engineer roles', url: 'https://wellfound.com/role/r/software-engineer' }] : []),
+    ],
+  }),
+  make({
+    key: 'ycombinator',
+    name: 'Y Combinator – Work at a Startup',
+    homepage: 'https://www.workatastartup.com/',
+    description: 'Jobs and internships at YC-funded startups.',
+    accessNotes: NO_API,
+    regions: ['United States', 'Remote', 'Worldwide'],
+    links: (q) => [
+      ...linkRoles(q).map((t) => ({ label: `Work at a Startup via Google: "${t} intern"`, url: google('workatastartup.com/jobs', `"${t} intern"`) })),
+      { label: 'Work at a Startup: internships', url: 'https://www.workatastartup.com/jobs?jobType=internship' },
+      ...(linkRoles(q).some(isSoftware) ? [{ label: 'YC jobs: software engineer', url: 'https://www.ycombinator.com/jobs/role/software-engineer' }] : []),
+    ],
+  }),
+  make({
+    key: 'startupjobs',
+    name: 'Startup.jobs',
+    homepage: 'https://startup.jobs/',
+    description: 'Startup job board.',
+    accessNotes: NO_API,
+    regions: ['Worldwide'],
+    links: (q) => linkRoles(q).map((t) => ({ label: `Startup.jobs: "${t} intern"`, url: `https://startup.jobs/?q=${enc(`${t} intern`)}` })),
   }),
 ];
