@@ -2,6 +2,8 @@
 
 Status: **All 5 phases done.** Last updated 2026-12-20. This report is updated at the end of every phase.
 
+> **Later change (December 2026):** the paid search APIs mentioned below (SerpApi, Adzuna, Jooble) were removed, and the search was rebuilt to show results as each source answers. See [docs/SOURCES.md](docs/SOURCES.md) and the README. The rest of this report describes the state at the date above.
+
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Repository inspection, baseline builds and tests, findings | Done |

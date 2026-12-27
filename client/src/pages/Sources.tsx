@@ -142,7 +142,7 @@ export default function Sources() {
                         <CheckTimes s={s} />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-zinc-700">
-                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? <>{s.lastCount}{s.lastDurationMs !== undefined && <span className="text-xs text-zinc-400"> in {(s.lastDurationMs / 1000).toFixed(1)}s</span>}</> : <span className="text-zinc-400">—</span>}
+                        {s.mode === 'external' ? <span className="text-zinc-400">Links only</span> : s.lastRunAt && s.lastStatus === 'ok' ? <>{s.lastCount}{s.lastDurationMs !== undefined && <span className="block whitespace-nowrap text-xs text-zinc-400">in {(s.lastDurationMs / 1000).toFixed(1)}s</span>}</> : <span className="text-zinc-400">—</span>}
                         {r && r.internships !== undefined && !r.error ? <span className="ml-1 text-xs text-zinc-500">· {r.internships} internship{r.internships === 1 ? '' : 's'}</span> : null}
                         {r?.linkCheck ? (
                           <p className={`text-xs ${r.linkCheck.valid === r.linkCheck.total && r.linkCheck.total > 0 ? 'text-zinc-500' : 'text-red-600'}`}>

@@ -104,12 +104,9 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `FILE_STORAGE_DIR` | – | Folder older versions used for CVs and reports, default `./storage`. New files are stored in MongoDB |
 | `MAX_UPLOAD_MB` | – | CV size limit, default `8` (`4` on Vercel) |
 | `COMPANY_BOARDS` | – | Company career boards to read, as `greenhouse:token,lever:token,ashby:token`. Empty = the built-in list of companies with open internships |
-| `SERPAPI_API_KEY` | optional | Google Jobs through SerpAPI. Brings in Internshala, LinkedIn, Indeed and Glassdoor listings, and searches the five startup boards (see [Aggregators](#aggregators-optional-api-key) and [Startup boards](#startup-boards-through-serpapi)) |
-| `SERPAPI_CACHE_TTL_HOURS` | – | How long SerpApi answers are reused, default `6` |
-| `SEARCH_QUERY_BUDGET` | – | Most role × country requests one source makes per search, default `6` (Google Jobs, Adzuna, Jooble, and the boards' Google Jobs part). Combinations beyond it are listed as skipped on the search page |
-| `SERPAPI_SITE_QUERY_BUDGET` | – | Most `site:` searches per startup board per search (one per role), default `2` |
-| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional | Adzuna job search API |
-| `JOOBLE_API_KEY` | optional | Jooble job search API |
+| `SCRAPLING_SERVICE_URL` | optional | Address of the Python scraping service ([scraper-service/](scraper-service/README.md)). `https` only, except on localhost. Empty = its two sources are skipped |
+| `SCRAPLING_SERVICE_TOKEN` | optional | Shared secret for that service, at least 24 characters, the same value on both sides |
+| `SCRAPLING_SERVICE_TIMEOUT_MS` | – | How long to wait for it, default `35000` |
 | `SIMPLIFY_REPOS` | – | Simplify GitHub lists to read, as `owner/repo@branch`, comma-separated |
 | `AI_API_KEY` / `AI_MODEL` | optional | Anthropic API key. If set, Claude improves CV analysis. Without it, a built-in rule-based analyzer is used |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | optional | Email for password resets and job alerts. If `SMTP_HOST` is empty, reset links are printed to the server console |
@@ -117,14 +114,9 @@ All settings live in `server/.env`. `server/.env.example` documents each one. On
 | `ENABLE_SCHEDULER` | – | `true` (default) runs users' scheduled searches on a long-running server |
 | `CRON_SECRET` | on Vercel | Secret that Vercel Cron sends to `/api/cron/scheduled-searches` to run scheduled searches |
 
-Where to get keys:
+No job source needs a key or a paid plan. The Anthropic key comes from <https://console.anthropic.com/>.
 
-- Anthropic: <https://console.anthropic.com/>
-- SerpAPI: <https://serpapi.com/>
-- Adzuna: <https://developer.adzuna.com/>
-- Jooble: <https://jooble.org/api/about>
-
-`GET /api/health` reports whether AI analysis and email are configured, and which exchange-rate source is in use.
+`GET /api/health` reports whether AI analysis and email are configured, and which exchange-rate source is in use, and how long one database round trip takes (`dbPingMs`).
 
 ---
 
@@ -139,77 +131,50 @@ The app shows each source's **verified** state. It comes from real requests to t
 | Status | Meaning |
 |---|---|
 | **Searchable** | Returned real listings in its last request (a search or "Test connection") |
-| **No results** | The last real request worked but returned no listings (for example, Google has not indexed a board's postings for that query) |
+| **No results** | The last real request worked but returned no listings |
 | **Not tested** | Implemented and ready, but not queried yet |
-| **Rate limited** | The provider refused more requests for now, or the monthly quota is used up. Cached results and search links are used meanwhile |
+| **Rate limited** | The provider refused more requests for now. Cached results and search links are used meanwhile |
 | **Login required** | The site needs a login (Handshake, AICTE), so it is never searched automatically. Search links open it for you to sign in |
-| **Needs API key** | Implemented, but the server is missing a key it needs. For Internshala, LinkedIn, Indeed and Glassdoor this means the Google Jobs key is not set yet |
+| **Needs configuration** | Implemented, but not set up on this server yet (the scraping service's address and token are missing) |
+| **Not permitted** | The site refuses automated reading. This is never worked around; its search links stay available |
+| **Structure changed** | The page layout changed, so listings cannot be read until its reader is updated |
 | **External search** | No permitted direct access. Opens targeted search links; listings are not imported |
 | **Connection error** | The last request failed (the reason is shown: rejected key, rate limit, timeout, changed API…) |
 | **Temporarily unavailable** | Failed 3 times in a row |
 
-The **Job sources** page shows a health table with each source's integration type (official API, public feed, aggregator API, public search through SerpApi, or external search), its status, its **last check** (the last request that worked, with the last time it found listings, and any failed attempt since) and its results. Each source has a **Test connection** button (**Check links** for link-only sources, which verifies their generated search links without contacting the site) and a **Search on site** link that opens the source's own search for your roles. **Refresh sources** tests them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
+The **Job sources** page shows a health table with each source's integration type (official API, public feed, permitted scraping, or external search), its status, its **last check** (the last request that worked, with the last time it found listings, and any failed attempt since) and its results. Each source has a **Test connection** button (**Check links** for link-only sources, which verifies their generated search links without contacting the site) and a **Search on site** link that opens the source's own search for your roles. **Refresh sources** tests them all. A test sends one real request with a broad "Software Engineer Intern" query and records the outcome. Every search updates the same health record, and one failing source never stops the others.
 
-### Searched directly (no key needed)
+### Searched directly (free, no key needed)
 
 | Source | Access | Notes |
 |---|---|---|
-| **Himalayas** | Official public API | Remote jobs. Cached 2 h |
+| **Himalayas** | Official public API | Remote internships, read with the API's own internship and country filters. Cached 2 h |
 | **We Work Remotely** | Public RSS feeds | Remote jobs. Cached 1 h, filtered locally |
 | **Simplify** | Public `listings.json` in the SimplifyJobs GitHub repos | US/Canada internships and new-grad roles. Active listings only, linking to the employer's page. Cached 6 h |
 | **Remotive** | Official public API | Remote jobs. Cached 6 h (Remotive asks for about 4 requests a day). Listings are delayed 24 h by Remotive |
 | **Remote OK** | Official public JSON API | Remote jobs. Links back to Remote OK as its terms require. Cached 2 h |
 | **Company career boards** | Official public job-board APIs of Greenhouse, Lever and Ashby | Internships and new-grad roles straight from company career pages (Waymo, Palantir, Stripe, Databricks, Figma, Coinbase, Snowflake, Ramp, Notion, Groww and more, including many YC and Wellfound startups). Each links to the company's own application page. Set your own list with `COMPANY_BOARDS`. Cached 6 h |
 
-### Aggregators (optional API key)
+| **Hasjob** | Permitted scraping | India-focused startup board. Needs the scraping service. Cached 1 h by the service |
+| **Python.org jobs** | Permitted scraping | Python jobs worldwide. Needs the scraping service. Cached 1 h by the service |
 
-These official APIs index listings from many other sites, including some that can't be searched directly. Each is skipped (shown as **Needs API key**) until its key is set in `server/.env` locally, or in the Vercel project's environment variables. Every listing keeps its original apply link, and the site it came from is shown as "via LinkedIn", "via Indeed" and so on.
-
-| Source | Key | Notes |
-|---|---|---|
-| **Google Jobs (SerpAPI)** | `SERPAPI_API_KEY` from [serpapi.com](https://serpapi.com/) | Google Jobs indexes Internshala, LinkedIn, Indeed, Glassdoor, Naukri and company career sites, so their listings appear in your results. Free plan: 250 searches a month; each app search uses up to 6. Cached 6 h |
-| **Adzuna** | `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` from [developer.adzuna.com](https://developer.adzuna.com/) | Strong coverage of India, the UK, Europe, the US and more. Adzuna doesn't say which site a listing came from. Estimated salaries are ignored. Cached 3 h |
-| **Jooble** | `JOOBLE_API_KEY` from [jooble.org/api/about](https://jooble.org/api/about) | Worldwide aggregator. Shows the site each listing came from. Cached 3 h |
-
-### Startup boards (through SerpApi)
-
-HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator (Work at a Startup) and Startup.jobs have no public API or feed, and the app **never fetches their pages**. With `SERPAPI_API_KEY` set, each board asks SerpApi what Google has indexed from it, two ways, and merges the results:
-
-1. **Google Jobs** (`engine=google_jobs`, "*role* internship" per country): listings whose apply link is on the board. The five boards send exactly the same requests as the Google Jobs source, so they share one search per role × country through the cache.
-2. **Google Search** (`engine=google`, "site:*board* *role* intern"): links to individual job postings on the board (search and listing pages are skipped).
-
-Only internships are kept. Each listing links to the original posting on the board, and duplicates are removed by URL and by title + company. Titles that name a season that is already over (such as "Summer 2026" in November 2026) are dropped, because Google keeps old postings indexed.
-
-**Caching and quota:** every SerpApi call (Google Jobs and the boards) goes through one service (`sources/serpapi.ts`). Answers are cached in memory and in MongoDB (`apicaches`) for `SERPAPI_CACHE_TTL_HOURS`, keyed by the request parameters without the API key; "no results" is cached too, failures never are. Identical requests running at the same time share one call: within an instance through a shared promise, across serverless instances through a lease in MongoDB. A lease has a random owner token, is taken with one atomic upsert on a unique key, is renewed while its holder works, and can only be released or renewed by its owner. Another instance waits (with backoff) for the holder's answer and never pays for the same search again just because it waited; it takes over only a lease that expired or was released without an answer. If MongoDB cannot coordinate, requests still run, one uncoordinated SerpApi call at a time per instance. Google Jobs and the five boards send identical Google Jobs requests, so they share one call per role × country.
-
-**Roles, CV skills and countries:** every selected role and country is considered, plus up to three search phrases derived from the CV's technical skills (for example React → "React Developer", React + Node.js + MongoDB → "MERN Stack Developer"). Only these fixed phrases are sent to providers, never CV text or personal details. Selected roles come first: every role is searched before skills get about a third of the budget; without selected roles, the CV phrases lead. If one of a source's searches fails (rate limit, timeout...), the listings of its other searches are kept and the failed search is shown on the search page. Each source has a request budget (`SEARCH_QUERY_BUDGET`); when there are more role × country combinations than that, the budget is spread so that every role and every country is searched at least once before any repeats, and the combinations left out are listed on the search page.
-
-**Fallback:** without the key, or when SerpApi fails or the monthly quota is used up, the board's search links are added to the search instead, as before. The search never fails because of it.
-
-**Coverage depends on Google's index**, and varies a lot with the role. In live tests for Software Engineer, Full Stack Developer, MERN Stack Developer and React Developer internships, the boards returned:
-
-| Board | Listings per search | Notes |
-|---|---|---|
-| Y Combinator – Work at a Startup | 0–9 | From `site:workatastartup.com` (searching `ycombinator.com` found none, so it is not searched) |
-| Wellfound | 0–9 | From the `site:wellfound.com` search; strongest for Software Engineer and MERN roles |
-| Startup.jobs | 0–6 | From the `site:startup.jobs` search; strongest for Full Stack and MERN roles |
-| Welcome to the Jungle | 0–2 | Few postings are indexed (mostly London and Paris startups) |
-| HiringCafe | 0–1 | From Google Jobs only (the site is `hiringcafe.com`); Google returns no HiringCafe postings for a `site:` search |
-
-With the default budgets a search costs at most 16 SerpApi searches in total: 6 Google Jobs searches shared by Google Jobs and all five boards, and 2 site searches per board. A repeat within the cache time costs nothing.
+Hasjob and Python.org are read by a small internal Python service built with [Scrapling](https://github.com/D4Vinci/Scrapling). It only reads the sites on its allowlist, obeys `robots.txt`, uses no browser and never works around logins, CAPTCHAs or blocks. Both boards are small: expect a handful of internships, not hundreds. The app works fully without it.
 
 ### External search (links only)
 
-These platforms offer no public API or feed, and their terms don't allow automated collection (several also block it in `robots.txt` or with bot protection), so the app **does not scrape them**. Instead it builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**. Internshala, LinkedIn, Indeed and Glassdoor listings also come in through **Google Jobs** once its key is set; those platforms then show as searchable, and choosing one runs Google Jobs too.
+Internshala, LinkedIn, Indeed, Glassdoor, Handshake, AICTE, HiringCafe, Welcome to the Jungle, Wellfound, Y Combinator and Startup.jobs do not permit automated collection, or we could not confirm that they do. The app **does not scrape them**. It builds search links from your roles and preferences that open the site directly. If you find a listing you like there, paste its URL into **Import job**.
 
-| Platform | Notes |
-|---|---|
-| Internshala | Keyword and work-from-home search links. Listings come in through Google Jobs |
-| LinkedIn Jobs | Search link per role and country. Listings come in through Google Jobs |
-| Indeed | The Indeed Publisher API is closed to new developers. Search link per role and country. Listings come in through Google Jobs |
-| Glassdoor | Search link per role. Listings come in through Google Jobs |
-| Handshake | Needs a university account |
-| AICTE Internship Portal | Needs a student login |
+[docs/SOURCES.md](docs/SOURCES.md) records the decision, terms, limits and cache time for every source, and how to maintain or add one.
+
+### How a search stays fast
+
+1. **Recent listings first.** Matching listings already in the database are scored and shown at once ("Showing recent results").
+2. **Fast sources next.** APIs and feeds run in parallel (6 at a time). Each source's listings are stored, scored and shown as soon as it answers.
+3. **Scraped sources in their own lane** (2 at a time), so they never hold up the others.
+
+Provider answers are cached in MongoDB and shared by all instances; identical requests at the same moment make one call. Listings are stored in bulk. A source that fails 3 times in a row is paused for 15 minutes. Temporary errors are retried once with a random delay, and a provider's `Retry-After` is respected. The results page adds new listings in place, keeping your filters, sorting and page.
+
+Only fixed role and skill phrases are sent to job providers, never CV text or personal details. The scraping service gets no search terms at all.
 
 ### Duplicate listings
 
@@ -220,7 +185,7 @@ The same posting found by several sources is stored once. A provider's listing i
 
 ### Adding a source
 
-Write a module that implements `SourceAdapter` (see `server/src/integrations/sources/types.ts`). It needs a `key`, `name`, `mode` (`api`, `feed` or `external`), `accessNotes`, `isConfigured()`, and either `search()` (returns `RawJob[]`) or `externalLinks()`. Add it to the `ADAPTERS` list in `sources/index.ts`. Nothing else needs to change: deduplication, matching, the dashboard and reports all pick it up.
+Write a module that implements `SourceAdapter` (see `server/src/integrations/sources/types.ts`). It needs a `key`, `name`, `mode` (`api`, `feed`, `scrape` or `external`), `accessNotes`, `isConfigured()`, and either `search()` (returns `RawJob[]`) or `externalLinks()`. Add it to the `ADAPTERS` list in `sources/index.ts`. Check the site's terms first (see [docs/SOURCES.md](docs/SOURCES.md)). Nothing else needs to change: deduplication, matching, the dashboard and reports all pick it up.
 
 ---
 
@@ -284,8 +249,10 @@ internship-finder/
 │   └── src/
 │       ├── pages/            # one file per page (auth/ holds login, register, reset)
 │       ├── components/       # JobCard, layout (AppShell, Logo), ui primitives
-│       ├── hooks/            # useAuth, useJobActions
+│       ├── hooks/            # useAuth, useJobActions, useLiveSearch
 │       └── lib/              # axios client, shared types, formatting
+├── scraper-service/          # Python: FastAPI + Scrapling, optional (own README)
+├── docs/SOURCES.md           # access decision per job source
 └── server/                   # Express 5 + Mongoose 9 + Zod
     ├── src/
     │   ├── config/           # env validation, database, matching weights
@@ -301,7 +268,7 @@ internship-finder/
     └── tests/                # Vitest + Supertest
 ```
 
-**Models:** User, Resume, UserPreferences, Job, JobIdentity (a job's unique identity keys, for duplicate protection), JobMatch (a user's score for a job), JobSource (source health), SavedJob, Application, SearchHistory, PDFReport, Notification, StoredFile (CVs and reports kept in MongoDB) and ApiCache (cached SerpApi answers and the leases that stop two instances paying for the same search). Every user-owned model is indexed by user, and every query is scoped to the signed-in user.
+**Models:** User, Resume, UserPreferences, Job, JobIdentity (a job's unique identity keys, for duplicate protection), JobMatch (a user's score for a job), JobSource (source health), SavedJob, Application, SearchHistory, PDFReport, Notification, StoredFile (CVs and reports kept in MongoDB) and ApiCache (cached provider answers and the leases that stop two instances asking for the same thing). Every user-owned model is indexed by user, and every query is scoped to the signed-in user.
 
 **Pages:** Landing, Register, Login, Forgot and Reset password, Dashboard, CV Upload, CV Analysis, Preferences, Search (start and progress), Results, Job Details, Import Job, Saved, Applications, Search History, Report Generator, Report History, Sources, Settings.
 
@@ -347,8 +314,10 @@ This runs the server suite (Vitest and Supertest) against a throwaway in-memory 
 - Link verification states
 - Manual import, and blocking private network addresses (SSRF)
 - Every source adapter, against recorded sample responses
-- The SerpApi service: error and quota handling, the memory and MongoDB caches, and the cross-instance lease (identical requests from several simulated instances make one call; only the owner can release or renew a lease)
-- Search planning: every role and country within the budget, CV-skill phrases (and that only those reach providers), and keeping the other results when one query fails
+- Progressive search with sources of different speed, failing sources, the pause after repeated failures, and recent listings
+- Bulk storing (same merging as one by one, races between instances) and the shared cache with its cross-instance lease
+- The scraping service client: mapping, refusals, and that no search terms are sent
+- CV-skill phrases (and that only those reach providers)
 - Listing link safety (no `javascript:`, private or search-result links) and the Job sources page's dates
 
 Two tests (link verification and manual import) look up `example.com`, so they need internet access to pass.
@@ -361,7 +330,13 @@ To check every searchable source against the **real** providers:
 npm run test:live --prefix server
 ```
 
-This prints how many relevant listings each source returned, with a sample. Credentialed sources are skipped unless their keys are set.
+This prints how many relevant listings each source returned, with a sample. Hasjob and Python.org are skipped unless the scraping service is configured.
+
+The Python service has its own tests, against made-up pages (no internet needed):
+
+```powershell
+uv run --directory scraper-service pytest
+```
 
 Typecheck both apps:
 
@@ -393,19 +368,22 @@ The repo is ready for Vercel: `vercel.json` builds both apps, serves `client/dis
    | `JWT_SECRET` | A long random string: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
    | `CRON_SECRET` | Another random string; Vercel Cron sends it to run scheduled searches |
    | `CLIENT_URL` | Optional. Defaults to the project's production domain |
-   | `SERPAPI_API_KEY` | Optional. Turns on Google Jobs (Internshala, LinkedIn, Indeed, Glassdoor listings) and the five startup boards |
-   | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `JOOBLE_API_KEY` | Optional. Turn on Adzuna and Jooble |
+   | `SCRAPLING_SERVICE_URL`, `SCRAPLING_SERVICE_TOKEN` | Optional. Turn on Hasjob and Python.org (see [scraper-service/README.md](scraper-service/README.md)) |
 
 4. Deploy, then open `/api/health` on your domain. It should report `"db": "connected"`.
 
 How the app adapts to serverless hosting:
 
 - **Files:** uploaded CVs and generated reports are stored in MongoDB (`storedfiles` collection), not on disk. Files saved on disk by older local versions are still read.
-- **Searches** run after the response is sent, kept alive with Vercel's `waitUntil` (function limit: 300 s; a full search takes about 10–20 s). A search has a 200 s budget: sources not started by then are reported as "ran out of time" so the search still finishes and scores what it found. A search the platform cut off anyway (crash, redeploy) is marked failed after 6 minutes, so its page stops waiting and it can be deleted. Whether a search is running is checked in MongoDB, so two instances cannot run one user's searches at once.
+- **Searches** run after the response is sent, kept alive with Vercel's `waitUntil` (function limit: 300 s; a first search takes a few seconds, a repeat about one). A search has a 200 s budget: sources not started by then are reported as "ran out of time" so the search still finishes and scores what it found. A search the platform cut off anyway (crash, redeploy) is marked failed after 6 minutes, so its page stops waiting and it can be deleted. Whether a search is running is checked in MongoDB, so two instances cannot run one user's searches at once.
 - **Scheduled searches** run from Vercel Cron once a day (06:00 UTC, the Hobby plan's limit) through `/api/cron/scheduled-searches`. Due schedules run on the next daily tick.
 - **Upload limit** is 4 MB on Vercel, because Vercel rejects request bodies over 4.5 MB.
-- **Shared state lives in MongoDB:** SerpApi answers are cached there (so a new instance does not pay again), identical SerpApi requests from different instances are coordinated through a lease, and duplicate jobs are prevented with unique identity keys. The security-relevant rate limits (login, register, password reset, account changes, searches) are counted in MongoDB (`ratelimits`, removed automatically when their window ends), so they hold across instances; the general API limit and small HTTP caches are per instance.
+- **Shared state lives in MongoDB:** provider answers are cached there, identical requests from different instances are coordinated through a lease, and duplicate jobs are prevented with unique identity keys. The security-relevant rate limits (login, register, password reset, account changes, searches) are counted in MongoDB (`ratelimits`, removed automatically when their window ends), so they hold across instances; the general API limit is per instance.
 - **Database connection:** each instance connects on its first request and re-connects automatically if the connection later drops (an instance paused and resumed, or an idle connection closed by Atlas).
+
+### Rolling back
+
+In Vercel, open **Deployments**, pick the last good one and choose **Promote to Production**. No database step is needed: new fields and collections are additive, and older versions ignore them. To switch off only the scraped sources, remove `SCRAPLING_SERVICE_URL` and redeploy.
 
 ### Any Node host
 
@@ -430,7 +408,7 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 - Manually imported jobs are private to the user who imported them: they never merge into the shared listings other users see, and they are deleted with the account.
 - URLs that users supply (manual import, link checks) may only reach public `http`/`https` hosts on ports 80, 443, 8080 or 8443. Every redirect hop is re-checked, and private, reserved, link-local, cloud-metadata and IPv4-in-IPv6 addresses are blocked. The connection is pinned to the checked addresses (the check runs inside the socket's DNS lookup), which closes DNS rebinding. Responses are read up to 3 MB after decompression. `robots.txt` is respected.
 - Listing links from providers are only stored when they are normal public `http`/`https` pages: no `javascript:` or `data:` links, embedded credentials, local or private hosts, or search-result pages. Pure tracking parameters (`utm_*`, `gclid`...) are removed.
-- API keys stay on the server and are never sent to the browser or written to logs; cached SerpApi answers never contain the key. Only fixed role and skill phrases are sent to job providers, never CV text or personal details.
+- API keys stay on the server and are never sent to the browser or written to logs. Only fixed role and skill phrases are sent to job providers, never CV text or personal details.
 - The cron endpoint checks `CRON_SECRET` with a constant-time comparison.
 - Secrets come only from the environment. `.env` and `.env.*` files (except `.env.example`), `.vercel/`, `server/storage/` and `server/.data/` are git-ignored.
 - Errors return safe messages and never include stack traces or secrets. In production, unexpected errors return only a generic message. In development, the error's message is added as a `debug` field to help you debug.
@@ -439,11 +417,8 @@ Cookies are marked `Secure`, `trust proxy` is turned on for one proxy hop, and a
 
 ## Known limitations
 
-- **Some platforms are search links only.** Handshake and AICTE need a student login and offer no permitted automated access, so their listings only enter the app through manual import (paste a listing's URL into **Import job**).
-- **Google Jobs returns nothing for European countries.** Live tests for Germany (also with a city and country code), the Netherlands, Switzerland and Norway came back empty, while Singapore and India returned listings. For Europe, rely on the company boards, the remote boards, Welcome to the Jungle and Adzuna (add its key: it serves Germany, the Netherlands, Switzerland, the UK, France and more).
-- **The startup boards depend on Google's index.** Work at a Startup, Wellfound and Startup.jobs return real postings through SerpApi for many roles; Welcome to the Jungle and HiringCafe return few, so their search links remain the main way in. Internshala, LinkedIn, Indeed and Glassdoor listings need the Google Jobs key.
-- **SerpApi's free plan has 250 searches a month.** A search costs at most 16 (with the default budgets) and repeats within 6 hours cost nothing, but heavy use can still run out; the boards then fall back to search links and the Job sources page shows "Rate limited".
-- **The keyless sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
+- **Many big platforms are search links only.** Internshala, LinkedIn, Indeed, Glassdoor and the startup boards do not permit automated collection. Their listings only enter the app through manual import (paste a listing's URL into **Import job**).
+- **The sources lean towards remote jobs and the US.** Himalayas, Remotive, Remote OK and We Work Remotely are remote boards, Simplify covers mainly the US and Canada, and the built-in company boards are mostly US and global companies. For on-site roles in India or Europe, add companies to `COMPANY_BOARDS` (for example `greenhouse:groww`) or use manual import.
 - **General job boards return many non-internship roles.** Matching hides senior, mid-level and (if you chose internships only) full-time roles from "Relevant" results; they stay visible under "All" with the reason shown.
 - **Provider formats can change.** Adapters are tested against recorded responses. Run `npm run test:live` now and then to catch changes.
 - **Remotive listings are delayed by 24 hours** by Remotive itself.

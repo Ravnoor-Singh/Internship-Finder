@@ -22,9 +22,12 @@ import { mailConfigured } from '../services/mailer.js';
 
 export const api = Router();
 
-api.get('/health', (_req, res) => {
+api.get('/health', async (_req, res) => {
   const db = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
-  res.status(db === 'connected' ? 200 : 503).json({ ok: db === 'connected', time: new Date().toISOString(), db, ai: aiEnabled(), email: mailConfigured(), fx: fxInfo(), maxUploadMb: env.MAX_UPLOAD_MB });
+  // One database round trip: shows whether the server runs in a region close to the database.
+  const t0 = performance.now();
+  const dbPingMs = await mongoose.connection.db?.command({ ping: 1 }, { timeoutMS: 2000 }).then(() => Math.round(performance.now() - t0), () => undefined);
+  res.status(db === 'connected' ? 200 : 503).json({ ok: db === 'connected', time: new Date().toISOString(), db, dbPingMs, ai: aiEnabled(), email: mailConfigured(), fx: fxInfo(), maxUploadMb: env.MAX_UPLOAD_MB });
 });
 
 /** Constant-time comparison, so the response time does not reveal how much of a secret matched. */
